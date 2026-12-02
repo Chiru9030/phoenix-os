@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { BossContext, BossDraft, BriefingContext, CoachContext, CoachTurn, DMResult, DungeonMaster, QuestContext, QuestDraft, StatName, WeeklyReportContent, WeeklyReportContext } from '@/lib/types';
+import type { BossContext, BossDraft, BriefingContext, CoachContext, CoachTurn, DMResult, Difficulty, DungeonMaster, QuestContext, QuestDraft, QuestType, StatName, WeeklyReportContent, WeeklyReportContext } from '@/lib/types';
 import { QUEST_TYPES, STAT_LABELS } from '@/lib/types';
 import { ALL_TAGS, inferTags, normalizeTags } from '@/lib/game/rewards';
 import { OfflineDungeonMaster } from './offline';
@@ -102,6 +102,35 @@ const QuestOut = z.object({
 });
 const QuestsOut = z.object({ quests: z.array(QuestOut).min(1).max(12) });
 export type LlmQuest = z.infer<typeof QuestOut>;
+const CustomQuestOut = z.object({
+  type: z.enum(['main', 'side', 'daily_challenge']),
+  title: z.string().min(4).max(120),
+  description: z.string().min(10).max(400),
+  tags: z.array(z.string()).min(1).max(4),
+});
+const CustomQuestsOut = z.object({ quests: z.array(CustomQuestOut).min(1).max(5) });
+const CUSTOM_QUESTS_SCHEMA = {
+  type: 'object',
+  required: ['quests'],
+  properties: {
+    quests: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 5,
+      items: {
+        type: 'object',
+        required: ['type', 'title', 'description', 'tags'],
+        properties: {
+          type: { type: 'string', enum: ['main', 'side', 'daily_challenge'] },
+          title: { type: 'string' },
+          description: { type: 'string' },
+          tags: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    },
+  },
+};
+
 const BossOut = z.object({ name: z.string().min(3).max(120), description: z.string().min(10).max(600) });
 const ReportOut = z.object({ summary: z.string().min(10).max(1200), weakness: z.string().min(3).max(400), recommendation: z.string().min(10).max(600) });
 
@@ -215,5 +244,45 @@ export class LlmDungeonMaster implements DungeonMaster {
     const out = cleanModelText(text, 1200);
     if (!out) throw new LlmError('Empty coach reply');
     return this.ok(out);
+  }
+
+  async generateCustomQuests(
+    prompt: string,
+    ctx: { characterName: string; level: number; stats: Record<StatName, number>; difficulty: Difficulty; campaignName: string },
+  ): Promise<DMResult<Array<{ title: string; description: string; type: QuestType; tags: string[] }>>> {
+    const raw = await this.t.json({
+      system: SYSTEM,
+      schemaName: 'submit_custom_quests',
+      schema: CUSTOM_QUESTS_SCHEMA,
+      maxTokens: 1000,
+      user: wrap(
+        `Generate 3 specific, actionable real-world quests for the player's goal prompt: one 'main', one 'side', and one 'daily_challenge'. Allowed tags ONLY: ${ALL_TAGS.join(', ')}. Keep titles concrete and actionable.`,
+        {
+          goal_prompt: cleanText(prompt, 160),
+          player: {
+            name: cleanText(ctx.characterName, 40),
+            level: ctx.level,
+            campaign: ctx.campaignName,
+            difficulty: ctx.difficulty,
+            strongest_stats: statsSorted(ctx.stats).slice(0, 2),
+          },
+        },
+      ),
+    });
+    const parsed = CustomQuestsOut.safeParse(raw);
+    if (!parsed.success) throw new LlmError('Custom quest payload failed validation');
+    const valid = parsed.data.quests.slice(0, 3).map((q) => {
+      const title = cleanModelText(q.title, 120);
+      const description = cleanModelText(q.description, 320);
+      const tags = normalizeTags(q.tags);
+      const resolvedTags = tags.length ? tags : inferTags(title);
+      return {
+        type: q.type,
+        title,
+        description,
+        tags: resolvedTags.length ? resolvedTags : ['deep_work'],
+      };
+    });
+    return this.ok(valid);
   }
 }

@@ -61,8 +61,8 @@ docker compose up --build
    eval $(minikube docker-env)
 
    # Build images
-   docker build -t phoenix-os-web:latest .
-   docker build -t phoenix-combat-engine:latest ./services/combat-engine
+   docker build -t ghcr.io/chiru9030/phoenix-os:v1.0.0 .
+   docker build -t ghcr.io/chiru9030/phoenix-combat-engine:v1.0.0 ./services/combat-engine
    ```
 
 3. **Deploy the cluster manifests:**

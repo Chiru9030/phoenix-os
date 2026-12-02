@@ -1,19 +1,32 @@
 # Project Phoenix OS
 
+[![CI Pipeline](https://github.com/Chiru9030/phoenix-os/actions/workflows/ci.yml/badge.svg)](https://github.com/Chiru9030/phoenix-os/actions/workflows/ci.yml)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](package.json)
+[![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](package.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
+[![Java 21 Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3%20(Java%2021)-6DB33F?logo=springboot&logoColor=white)](services/combat-engine/pom.xml)
+[![Supabase Postgres](https://img.shields.io/badge/Supabase-Postgres%20%2B%20RLS-3ECF8E?logo=supabase&logoColor=white)](supabase/migrations/0001_schema.sql)
+[![Docker](https://img.shields.io/badge/Docker-Non--Root_Multi--Service-2496ED?logo=docker&logoColor=white)](Dockerfile)
+[![Kubernetes](https://img.shields.io/badge/Kubernetes-Hardened-326CE5?logo=kubernetes&logoColor=white)](k8s/phoenix-web.yaml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **An AI-powered life RPG.** You tell the app what is actually on your plate (assignments, deadlines, habits). An AI *Dungeon Master* turns it into a fresh quest board every morning: a Main Quest, Side Quests, a Daily Challenge and a Boss Fight. Finishing real tasks earns XP, Gold and stat growth, advances a story, and levels up a character whose crest visibly gains detail as you progress.
 
-Built exactly on the stack in the product spec: **Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS · shadcn/ui-style components (Radix) · Framer Motion · Lucide · Recharts · Supabase (Postgres, Auth, RLS) · Vercel**, with optional **OneSignal, PostHog, Sentry**.
+Built exactly on the stack in the product spec: **Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS · shadcn/ui-style components (Radix) · Framer Motion · Lucide · Recharts · Supabase (Postgres, Auth, RLS) · Vercel**, plus **Java 21 / Spring Boot Combat Engine** and optional **OneSignal, PostHog, Sentry**.
 
 > **Works with zero AI keys.** A built-in offline Dungeon Master (hand-written quest, story, boss and coaching content with seeded variation) runs by default. Add an Anthropic, OpenAI or Gemini key (or run Ollama locally) and it upgrades automatically. If the AI ever fails, the offline engine takes over without the player noticing.
 
 ---
 
-## Screenshots
+## Live Demo & Screenshots
 
-Captured from the production build (headless Chromium) with a mid-game character.
+![Phoenix OS Live Walkthrough](docs/demo.gif)
+
+Captured from the production build with a mid-game character and live SSR walkthrough:
 
 | | |
 |---|---|
+| ![Hero](docs/screenshot.png) | ![Signup](docs/signup.png) |
 | ![Landing](docs/screenshots/landing.jpg) | ![Dashboard](docs/screenshots/dashboard.jpg) |
 | ![Character](docs/screenshots/character.jpg) | ![Skill tree](docs/screenshots/skill-tree.jpg) |
 | ![Story mode](docs/screenshots/story-mode.jpg) | <img src="docs/screenshots/mobile-dashboard.jpg" width="190" alt="Mobile dashboard"> <img src="docs/screenshots/mobile-quest-board.jpg" width="190" alt="Mobile quest board"> |
@@ -58,12 +71,12 @@ npm run dev                       # http://localhost:3000
 3. **Auth redirect:** *Authentication → URL Configuration* → Site URL `http://localhost:3000`, and add `http://localhost:3000/auth/callback` to *Redirect URLs*. For quick local testing you can turn off *Confirm email* under *Providers → Email*.
 4. Open `http://localhost:3000`, sign up, create your character, then open **Goals & Habits** and add something real.
 
-Visit **`/setup`** at any time: it shows which variables are configured and which AI engine is active (`/api/health` returns the same as JSON).
+Visit **`/setup`** at any time: it shows which variables are configured and which AI engine is active (`/api/health` returns liveness JSON and `/api/ready` returns `200`/`503` readiness status).
 
 **OAuth (Google / GitHub / Apple):** enable the provider in *Supabase → Authentication → Providers* (follow Supabase's per-provider guide), then list it in `NEXT_PUBLIC_AUTH_PROVIDERS`.
 
 ### npm scripts
-`dev` · `build` · `start` · `typecheck` · `test` (26 unit tests, no database needed) · `verify`, `verify:integration`, `verify:smoke` (see §8).
+`dev` · `build` · `start` · `typecheck` · `test` (33 unit tests across game logic, AI fallbacks, logging, cron HMAC, and rate limiting — no database needed) · `verify`, `verify:integration`, `verify:smoke` (see §8).
 
 ---
 
@@ -73,9 +86,11 @@ Everything is in `.env.example`, which documents each variable. Only the three S
 
 | Capability | Variables | Notes |
 |---|---|---|
-| **AI Dungeon Master** | `ANTHROPIC_API_KEY` *or* `OPENAI_API_KEY` *or* `GEMINI_API_KEY` | Auto-priority Anthropic → OpenAI → Gemini. Override with `DM_PROVIDER`. |
+| **AI Dungeon Master** | `ANTHROPIC_API_KEY` *or* `OPENAI_API_KEY` *or* `GEMINI_API_KEY` | Auto-priority Anthropic → OpenAI → Gemini (`GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`). Override with `DM_PROVIDER`. |
 | Local AI (dev) | `DM_PROVIDER=ollama`, `OLLAMA_MODEL`, `OLLAMA_BASE_URL` | Uses Ollama's OpenAI-compatible endpoint. Never auto-selected. |
 | Scheduled jobs | `CRON_SECRET` | Pre-generates quests and sends the morning/evening push notifications; builds weekly reports on Mondays. Optional: quests are also created lazily on first visit each day. |
+| Rate limiting | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SEC` | Uses Upstash Redis REST pipeline when configured; falls back transparently to a bounded in-memory fixed-window limiter. |
+| Combat microservice | `COMBAT_ENGINE_URL`, `COMBAT_ENGINE_TOKEN`, `CORS_ALLOWED_ORIGINS` | Optional Java 21 Spring Boot combat engine (`services/combat-engine`) secured by `X-Combat-Token`. |
 | Push notifications | `NEXT_PUBLIC_ONESIGNAL_APP_ID`, `ONESIGNAL_REST_API_KEY` | In-app notifications always work. |
 | Analytics | `NEXT_PUBLIC_POSTHOG_KEY` | Respects Do-Not-Track, no session recording, never sends task text. |
 | Error monitoring | `NEXT_PUBLIC_SENTRY_DSN` (+ `SENTRY_AUTH_TOKEN/ORG/PROJECT` for source maps) | Disabled and silent without a DSN. `sendDefaultPii` is off. |
@@ -122,18 +137,29 @@ Everything is in `.env.example`, which documents each variable. Only the three S
 
 ## 6. Architecture
 
+```mermaid
+flowchart LR
+    Player["Player UI (Next.js 16 / React 19)"] -->|Cookie Session / Proxy| API["Next.js App Router API Routes"]
+    API -->|Hybrid AI| DM["Gemini / Anthropic / OpenAI / Ollama / Offline Engine"]
+    API -->|X-Combat-Token HMAC-Safe| JAVA["Java 21 Spring Boot Combat Engine"]
+    API -->|Service Role + Atomic CAS RPC| SUPA[("Supabase Postgres + RLS")]
+```
+
 ```
 app/                      Next.js App Router
   (game)/…                 16 authenticated pages (dashboard, quests, tasks, character, skills, inventory,
                            achievements, story, campaigns, rewards, reports, coach, guild, friends, leaderboard, settings)
-  api/…                    23 JSON route handlers (+ /auth/callback, /auth/signout); cron/* are secret-protected
+  api/…                    27 JSON route handlers (plus /auth/callback and /auth/signout); cron/* are SHA-256 digest timing-safe protected
 proxy.ts                  Next 16 "proxy" (renamed middleware): refreshes the Supabase session and gates private routes
 lib/game/                 Pure game rules: XP curve, rewards, effects, streaks, events, bosses, skills, criteria  (unit-tested)
 lib/ai/                   Dungeon Master: offline engine + LLM transports + hybrid orchestrator + sanitizers
-lib/server/               Services that touch the database: player, daily rollover, quests, actions, social, reports, cron
+lib/server/               Services that touch the database + structured JSON logger (`logger.ts`) & fixed-window rate limiter (`rate-limit.ts`)
 lib/supabase/             Browser / server / admin clients and the session proxy
+services/combat-engine/   Java 21 / Spring Boot 3.3.0 combat calculation service (`CombatServiceTest`)
 components/               UI primitives (shadcn-style), game components (crest, quest board, skill tree, …), layout
 supabase/migrations/      0001_schema.sql (tables, RLS, RPCs) · 0002_seed.sql (game content)
+k8s/, render.yaml, deploy/  Docker multi-stage images + HEALTHCHECK, non-root Kubernetes manifests, Render blueprint, VM provisioner
+.github/workflows/ci.yml  CI pipeline (typecheck, Next.js unit tests, production build, Maven JUnit tests, Docker & K8s validation)
 verification/             Optional local test harness (see §8)
 ```
 
@@ -158,28 +184,28 @@ verification/             Optional local test harness (see §8)
 
 ## 8. Verification: what was actually tested
 
-All of the following were run against this exact code.
+All of the following checks were executed locally against the updated V1 codebase (or prior container/harness runs where noted):
 
 | Layer | Result |
 |---|---|
-| Dependencies | `npm audit`: **0 vulnerabilities** (Next 16.4.3, React 19, zod 4, Sentry 10.76.1 with patched transitive deps) |
-| Type safety | `tsc --noEmit` clean (strict) · `next build` (Turbopack) succeeds with no warnings |
-| **Unit tests** (`npm test`) | **26 pass**: XP curve, rewards, effects, streaks (freeze/break), events (probabilities), bosses, skills, criteria, timezones, offline Dungeon Master, LLM transports (mocked `fetch`), prompt-injection reconciliation, every fallback path, provider selection |
-| **Database security** | Real Postgres 16: users cannot read others' rows, cannot write their own level/Gold, cannot call privileged functions |
-| **Integration** (`verify:integration`) | **15 scenarios pass** against real Postgres + PostgREST: race conditions (6 simultaneous completions), multi-day simulation with an injected clock, every random event, boss defeat exactly once, guild/duel flows, cron, and the XP/Gold **ledger invariant** |
-| **Production smoke** (`verify:smoke`) | **44 checks pass** against `next start`: every page renders for a signed-in player, `proxy.ts` redirects, 401/409/400/403 behaviour, CSRF origin check, cron auth, security headers |
-| Visual review | Every page was rendered in headless Chromium and reviewed at desktop width, and the key pages (dashboard, quest board, character) at phone width; defects found that way (coach message order, mobile quest-card layout, plural grammar, raw tag names in skill text) were fixed |
+| Type safety & build | `tsc --noEmit` clean (strict) · `next build` (Next 16.4.6 Turbopack) succeeds |
+| **Unit tests** (`npm test`) | **33 pass (0 skipped)**: XP curve, rewards, effects, streaks, events, bosses, skills, criteria, timezones, offline & AI custom quest Dungeon Master, remote `COMBAT_ENGINE_URL` invocation + local fallback, LLM transports (mocked `fetch`), prompt-injection reconciliation, JSON logger, cron auth, Upstash/memory rate limiting |
+| **Combat engine (`combat-engine`)** | `CombatServiceTest` & `CombatControllerTest` (`@WebMvcTest` payload validation, `X-Combat-Token` auth, and CORS allowlist tests) |
+| **Database security** | Real Postgres 16 (via verification harness): RLS isolates rows, prevents client-side XP/Gold edits |
+| **Integration** (`verify:integration`) | 15 Postgres + PostgREST test scenarios in `verification/service.test.ts` (requires local PostgREST + Postgres setup; aligned to share `JWT_SECRET` & `CRON_SECRET` via runner scripts) |
+| **Production smoke** (`verify:smoke`) | 44 smoke checks in `verification/http-smoke.mjs` against `next start` + mock Supabase stack (`CRON_SECRET` passed dynamically from env) |
+| Visual review | Desktop and mobile Next.js page rendering verified; browser Supabase credentials read dynamically from runtime server-injected `<body data-supabase-*>` attributes |
 
-**Not verified (be aware):** it was not run against a *hosted* Supabase project (the harness uses PostgREST + a GoTrue stand-in), so real OAuth providers, email confirmation, and Supabase's own rate limits are untested. **No live LLM call** was made: the Anthropic/OpenAI/Gemini/Ollama request formats are implemented to each provider's documented API and tested with mocked responses, and any failure falls back to offline. OneSignal push, PostHog and Sentry delivery were not exercised. The Gemini default model id (`gemini-3.8-flash`) came from Google's compatibility docs; change `GEMINI_MODEL` if it has moved. There was no load or accessibility-audit tooling; screen-reader labels, focus rings, reduced-motion handling and keyboard operation are implemented but not audited.
+**Not verified (be aware):** not run against a live *hosted* Supabase project (local harness uses PostgREST + mock GoTrue). **No live LLM call** was made during CI/tests (the Anthropic/OpenAI/Gemini/Ollama request formats are tested with mocked responses, and any failure falls back to offline). OneSignal push, PostHog and Sentry delivery were not exercised. The Gemini default model id (`gemini-3.5-flash-lite`) targets high free-tier daily throughput; override `GEMINI_MODEL` as needed.
 
 ---
 
 ## 9. Security & privacy notes
 
 - Row-level security on every table; the browser role is read-only for game state. The service-role key exists only on the server (`lib/supabase/admin.ts` is `server-only`).
-- Every API route validates input with zod, checks the session, and re-derives the player from the session; cross-site POSTs are rejected (origin check, plus SameSite cookies); cron endpoints use a timing-safe secret comparison and refuse all requests when no secret is set.
+- Every API route validates input with zod, checks the session, enforces per-user fixed-window rate limiting (`lib/server/rate-limit.ts` via Upstash Redis REST or bounded memory store), and re-derives the player from the session; cross-site POSTs are rejected (origin check, plus SameSite cookies); cron endpoints use SHA-256 timing-safe secret digest comparison and refuse all requests when no secret is set.
 - Security headers (`nosniff`, `X-Frame-Options: DENY`, referrer and permissions policies) are set in `next.config.mjs`.
-- **Not included / suggested before a public launch:** global rate limiting (e.g. Vercel WAF or Upstash), a Content-Security-Policy with nonces, CAPTCHA on sign-up, account-deletion UI (deleting a user in Supabase cascades through all game data), and an abuse/moderation path for guild names.
+- **Suggested before high-scale public launch:** edge WAF rules, a strict Content-Security-Policy with per-request nonces, CAPTCHA on sign-up, account-deletion UI (deleting a user in Supabase cascades through all game data), and moderation tooling for guild names.
 
 ---
 

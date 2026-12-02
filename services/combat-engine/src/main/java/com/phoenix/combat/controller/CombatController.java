@@ -11,7 +11,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/combat")
-@CrossOrigin(origins = "*")
 public class CombatController {
 
     private final CombatService combatService;

@@ -1,7 +1,8 @@
 // SMOKE TEST (see verification/README.md): production Next server ⇄ mock Supabase gateway ⇄ PostgREST ⇄ Postgres.
 import assert from 'node:assert/strict';
 import { createServerClient } from '@supabase/ssr';
-const BASE = 'http://127.0.0.1:3100', SB = 'http://127.0.0.1:54321';
+const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:3100';
+const SB = process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://127.0.0.1:54321';
 let pass = 0; const t = async (name, fn) => { try { await fn(); pass++; console.log('  ✓', name); } catch (e) { console.log('  ✗', name, '\n     ', String(e.message).split('\n')[0]); process.exitCode = 1; } };
 const jar = new Map();
 const supa = createServerClient(SB, 'anon', { cookies: { getAll: () => [...jar].map(([name, value]) => ({ name, value })), setAll: (l) => l.forEach(({ name, value }) => (value ? jar.set(name, value) : jar.delete(name))) } });
@@ -68,6 +69,6 @@ await t('coach answers; crisis message gets the safety reply', async () => {
 });
 await t('weekly report generates', async () => { const r = await (await req('/api/reports', { method: 'POST', body: {} })).json(); assert.ok(r.report.summary.length > 20); const p = await html('/reports'); assert.match(p.h, /Weakness/); });
 await t('settings save and persist', async () => { const r = await req('/api/settings', { method: 'POST', body: { characterName: 'Aria the Bold', difficulty: 'hardcore', soundEnabled: false } }); assert.equal(r.status, 200); const s = await html('/settings'); assert.match(s.h, /Aria the Bold/); });
-await t('cron morning/evening run with the right secret', async () => { const h = { authorization: 'Bearer test-cron-secret-123' }; const m = await (await req('/api/cron/morning', { auth: false, headers: h })).json(); assert.ok(m.processed >= 1); assert.equal(m.failed, 0); const e = await (await req('/api/cron/evening', { auth: false, headers: h })).json(); assert.equal(e.failed, 0); });
+await t('cron morning/evening run with the right secret', async () => { const cronSecret = process.env.CRON_SECRET; assert.ok(cronSecret, 'CRON_SECRET env must be set'); const h = { authorization: `Bearer ${cronSecret}` }; const m = await (await req('/api/cron/morning', { auth: false, headers: h })).json(); assert.ok(m.processed >= 1); assert.equal(m.failed, 0); const e = await (await req('/api/cron/evening', { auth: false, headers: h })).json(); assert.equal(e.failed, 0); });
 await t('sign out clears the session', async () => { const r = await req('/auth/signout', { method: 'POST', headers: { origin: BASE } }); assert.equal(r.status, 303); });
 console.log(`\n${pass} checks passed${process.exitCode ? ' — WITH FAILURES' : ''}`);

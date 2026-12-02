@@ -6,12 +6,10 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 public class CombatService {
-
-    private final Random rng = new Random();
 
     public CombatResult simulateStrike(CombatRequest req) {
         List<String> logs = new ArrayList<>();
@@ -44,7 +42,7 @@ public class CombatService {
             double discipline = req.characterStats().getOrDefault("discipline", 0.0);
             critChance += Math.min(0.20, discipline * 0.01);
         }
-        boolean isCrit = rng.nextDouble() < critChance;
+        boolean isCrit = ThreadLocalRandom.current().nextDouble() < critChance;
         double critMult = isCrit ? 1.75 : 1.0;
         if (isCrit) {
             logs.add("CRITICAL HIT! Heavy impact dealt x1.75 damage!");

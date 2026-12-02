@@ -149,9 +149,9 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
           </p>
           <div className="pt-2 border-t border-hairline/50 flex flex-wrap gap-2 text-[11px] text-parchment-dim">
             <span>Supported providers:</span>
-            <span className="text-arcane-bright font-medium">Google Gemini (Free tier)</span> ·
-            <span className="text-arcane-bright font-medium">OpenAI (GPT-4o / GPT-5)</span> ·
-            <span className="text-arcane-bright font-medium">Anthropic (Claude 3.5)</span> ·
+            <span className="text-arcane-bright font-medium">Google Gemini (gemini-3.5-flash-lite)</span> ·
+            <span className="text-arcane-bright font-medium">OpenAI</span> ·
+            <span className="text-arcane-bright font-medium">Anthropic Claude</span> ·
             <span className="text-arcane-bright font-medium">Ollama (Local)</span>
           </div>
         </div>

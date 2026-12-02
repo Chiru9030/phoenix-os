@@ -27,7 +27,8 @@ export function triggerHaptic(tone: HapticTone = 'light'): void {
         navigator.vibrate([50, 40, 50]);
         break;
     }
-  } catch {
-    // Ignore unsupported browser environments silently
+  } catch (err) {
+    // Ignore unsupported browser environments
+    console.debug('[haptics]', err instanceof Error ? err.message : String(err));
   }
 }

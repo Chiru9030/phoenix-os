@@ -21,10 +21,19 @@ spec:
       labels:
         app: phoenix-web
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
       containers:
         - name: phoenix-web
-          image: phoenix-os-web:latest
+          image: ghcr.io/chiru9030/phoenix-os:v1.0.0
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             - containerPort: 3000
           envFrom:
@@ -47,7 +56,7 @@ spec:
             periodSeconds: 10
           readinessProbe:
             httpGet:
-              path: /api/health
+              path: /api/ready
               port: 3000
             initialDelaySeconds: 10
             periodSeconds: 5

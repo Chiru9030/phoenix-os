@@ -9,5 +9,7 @@ const AiGenerateSchema = z.object({
 export const POST = api(async ({ req, db, p, dm }) => {
   const { prompt } = await body(req, AiGenerateSchema);
   const quests = await generateAiQuests(db, p, dm, prompt);
-  return { ok: true, quests, message: `The Dungeon Master generated ${quests.length} quests tailored to your goal.` };
+  const source = quests[0]?.source === 'ai' ? 'ai' : 'offline';
+  const actor = source === 'ai' ? 'AI Dungeon Master' : 'Offline Dungeon Master';
+  return { ok: true, source, quests, message: `${actor} generated ${quests.length} quests tailored to your goal.` };
 });

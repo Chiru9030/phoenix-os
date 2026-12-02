@@ -21,10 +21,18 @@ spec:
       labels:
         app: combat-engine
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
       containers:
         - name: combat-engine
-          image: phoenix-combat-engine:latest
+          image: ghcr.io/chiru9030/phoenix-combat-engine:v1.0.0
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             - containerPort: 8080
           envFrom:

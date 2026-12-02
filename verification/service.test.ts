@@ -19,7 +19,8 @@ import { maxHpFor } from '@/lib/game/bosses';
 import { xpToClearLevel } from '@/lib/game/xp';
 
 const PG = { host: process.env.PGHOST || 'localhost', user: process.env.PGUSER || 'testuser', db: process.env.PGDATABASE || 'phoenix_test', pass: process.env.PGPASSWORD || 'test' };
-const SECRET = 'REMOVED_TEST_JWT';
+const SECRET = process.env.JWT_SECRET;
+if (!SECRET) throw new Error('JWT_SECRET must be set when running verification/service.test.ts');
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const jwt = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ role: 'service_role', iss: 'supabase', exp: 4102444800 })}`;
 const token = `${jwt}.${crypto.createHmac('sha256', SECRET).update(jwt).digest('base64url')}`;

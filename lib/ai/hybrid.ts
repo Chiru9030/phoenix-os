@@ -1,4 +1,4 @@
-import type { BossContext, BriefingContext, CoachContext, CoachTurn, DMResult, DungeonMaster, QuestContext, QuestDraft, WeeklyReportContext } from '@/lib/types';
+import type { BossContext, BriefingContext, CoachContext, CoachTurn, DMResult, Difficulty, DungeonMaster, QuestContext, QuestDraft, QuestType, StatName, WeeklyReportContext } from '@/lib/types';
 import { LlmDungeonMaster, anthropicTransport, openaiTransport, type LlmTransport } from './llm';
 import { OfflineDungeonMaster } from './offline';
 import { CRISIS_REPLY, looksLikeCrisis } from './sanitize';
@@ -34,6 +34,16 @@ export class HybridDungeonMaster implements DungeonMaster {
     if (looksLikeCrisis(message)) return { value: CRISIS_REPLY, source: 'offline', provider: 'safety' }; // never route a crisis through a model
     return this.attempt('coach', (p) => p.coach(ctx, history, message), () => this.offline.coach(ctx, history, message));
   }
+  generateCustomQuests(
+    prompt: string,
+    ctx: { characterName: string; level: number; stats: Record<StatName, number>; difficulty: Difficulty; campaignName: string },
+  ): Promise<DMResult<Array<{ title: string; description: string; type: QuestType; tags: string[] }>>> {
+    return this.attempt(
+      'custom quests',
+      (p) => p.generateCustomQuests(prompt, ctx),
+      () => this.offline.generateCustomQuests(prompt, ctx),
+    );
+  }
 }
 
 type Env = Record<string, string | undefined>;
@@ -52,7 +62,7 @@ export function getDungeonMaster(env: Env = process.env, fetchImpl?: typeof fetc
   const make: Record<string, () => LlmTransport | null> = {
     anthropic: () => (a ? anthropicTransport({ apiKey: a, model: pick(env.ANTHROPIC_MODEL), fetchImpl }) : null),
     openai: () => (o ? openaiTransport({ apiKey: o, model: pick(env.OPENAI_MODEL), baseUrl: pick(env.OPENAI_BASE_URL), reasoningEffort: pick(env.OPENAI_REASONING_EFFORT), fetchImpl }) : null),
-    gemini: () => (g ? openaiTransport({ apiKey: g, label: 'gemini', baseUrl: GEMINI_BASE, model: pick(env.GEMINI_MODEL) ?? 'gemini-3.8-flash', reasoningEffort: pick(env.GEMINI_REASONING_EFFORT), fetchImpl }) : null),
+    gemini: () => (g ? openaiTransport({ apiKey: g, label: 'gemini', baseUrl: GEMINI_BASE, model: pick(env.GEMINI_MODEL) ?? 'gemini-3.5-flash-lite', reasoningEffort: pick(env.GEMINI_REASONING_EFFORT), fetchImpl }) : null),
     ollama: () => openaiTransport({ apiKey: 'ollama', label: 'ollama', baseUrl: pick(env.OLLAMA_BASE_URL) ?? 'http://localhost:11434/v1', model: pick(env.OLLAMA_MODEL) ?? 'llama3.1', timeoutMs: 60_000, fetchImpl }),
   };
   if (forced === 'offline') return new HybridDungeonMaster(null);

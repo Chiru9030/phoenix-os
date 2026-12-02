@@ -23,7 +23,8 @@ export default function Setup() {
       <ul className="mt-6 space-y-2.5">
         <Row ok={supabaseConfigured()} name="NEXT_PUBLIC_SUPABASE_URL + NEXT_PUBLIC_SUPABASE_ANON_KEY" hint="Supabase → Project Settings → API. Copy the Project URL and the anon / publishable key into .env.local." />
         <Row ok={adminConfigured()} name="SUPABASE_SERVICE_ROLE_KEY" hint="Same page. Server-only: it lets the API pay out XP and Gold. Never expose it in the browser." />
-        <Row ok={dm.usesLlm} optional name="ANTHROPIC_API_KEY or OPENAI_API_KEY" hint={dm.usesLlm ? `AI Dungeon Master active: ${dm.name}` : 'Not set: the built-in offline Dungeon Master is running. Add a key to upgrade it to LLM-written quests.'} />
+        <Row ok={dm.usesLlm} optional name="GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / DM_PROVIDER" hint={dm.usesLlm ? `AI Dungeon Master active: ${dm.name}` : 'Not set: the built-in offline Dungeon Master is running. Add a free Gemini key or configure OpenAI/Anthropic/Ollama to upgrade.'} />
+        <Row ok={!!process.env.UPSTASH_REDIS_REST_URL && !!process.env.UPSTASH_REDIS_REST_TOKEN} optional name="UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN" hint="Enables distributed Upstash Redis rate limiting across instances (falls back cleanly to per-instance memory when unset)." />
         <Row ok={!!process.env.CRON_SECRET} optional name="CRON_SECRET" hint="Enables the scheduled morning / evening jobs (pre-generated quests, streak reminders)." />
       </ul>
       <p className="mt-6 rounded-lg border border-hairline bg-surface px-4 py-3 text-xs leading-relaxed text-parchment-muted">Then run the two SQL files in <span className="num text-parchment">supabase/migrations/</span> (0001_schema.sql, then 0002_seed.sql) in the Supabase SQL Editor, restart the dev server, and reload this page.</p>

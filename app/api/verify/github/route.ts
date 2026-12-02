@@ -1,10 +1,20 @@
 import { z } from 'zod';
 import { api, body } from '@/lib/server/api';
-import { todayInTz } from '@/lib/game/dates';
+import { logEvent } from '@/lib/server/logger';
+import { safeTimezone, todayInTz } from '@/lib/game/dates';
+
+const GITHUB_USERNAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 
 const VerifyGithubSchema = z.object({
-  username: z.string().trim().min(1).max(39),
+  username: z.string().trim().min(1).max(39).regex(GITHUB_USERNAME_RE, 'Invalid GitHub username format.'),
 });
+
+interface GitHubPublicEvent {
+  type?: string;
+  created_at?: string;
+  repo?: { name?: string };
+  payload?: { commits?: unknown[] };
+}
 
 export const POST = api(async ({ req, p }) => {
   const { username } = await body(req, VerifyGithubSchema);
@@ -16,6 +26,7 @@ export const POST = api(async ({ req, p }) => {
         'User-Agent': 'Phoenix-OS-Verification',
         Accept: 'application/vnd.github.v3+json',
       },
+      signal: AbortSignal.timeout(8000),
       next: { revalidate: 60 },
     });
 
@@ -23,10 +34,11 @@ export const POST = api(async ({ req, p }) => {
       return { verified: false, count: 0, message: `Could not verify GitHub user "${username}". Check username spelling.` };
     }
 
-    const events: any[] = await res.json();
+    const raw = (await res.json()) as unknown;
+    const events = Array.isArray(raw) ? (raw as GitHubPublicEvent[]) : [];
     const todayEvents = events.filter((e) => {
-      if (e.type !== 'PushEvent' || !e.created_at) return false;
-      const eventDate = e.created_at.slice(0, 10);
+      if (e.type !== 'PushEvent' || typeof e.created_at !== 'string') return false;
+      const eventDate = new Intl.DateTimeFormat('en-CA', { timeZone: safeTimezone(p.profile.timezone) }).format(new Date(e.created_at));
       return eventDate === today;
     });
 
@@ -34,9 +46,9 @@ export const POST = api(async ({ req, p }) => {
     let recentRepo = '';
 
     for (const ev of todayEvents) {
-      const commits = ev.payload?.commits ?? [];
+      const commits = Array.isArray(ev.payload?.commits) ? ev.payload.commits : [];
       commitCount += commits.length;
-      if (!recentRepo && ev.repo?.name) recentRepo = ev.repo.name;
+      if (!recentRepo && typeof ev.repo?.name === 'string') recentRepo = ev.repo.name;
     }
 
     if (commitCount > 0) {
@@ -54,6 +66,7 @@ export const POST = api(async ({ req, p }) => {
       message: `No public commits found for ${username} today (${today}). Push a commit and verify again!`,
     };
   } catch (err) {
-    return { verified: false, count: 0, message: `Verification failed: ${(err as Error).message}` };
+    logEvent('warn', 'github_verify_failed', { username, error: err instanceof Error ? err.message : String(err) });
+    return { verified: false, count: 0, message: 'GitHub verification timed out or failed upstream. Please retry.' };
   }
 });

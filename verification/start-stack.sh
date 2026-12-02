@@ -2,7 +2,9 @@
 # Starts PostgREST (:3001) and the mock Supabase gateway (:54321). Safe to re-run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; TMP="${TMPDIR:-/tmp}/phoenix-verify"; mkdir -p "$TMP"
-export JWT_SECRET='REMOVED_TEST_JWT'
+SMOKE_JWT_VALUE="${JWT_SECRET:-}"
+[ -n "$SMOKE_JWT_VALUE" ] || SMOKE_JWT_VALUE="$(openssl rand -hex 24)"
+export JWT_SECRET=$SMOKE_JWT_VALUE
 POSTGREST_BIN="${POSTGREST_BIN:-postgrest}"
 command -v "$POSTGREST_BIN" >/dev/null || { echo "PostgREST not found. Download a release from https://github.com/PostgREST/postgrest/releases and set POSTGREST_BIN=/path/to/postgrest"; exit 1; }
 bash "$HERE/stop-stack.sh"

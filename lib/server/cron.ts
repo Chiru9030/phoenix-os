@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { addDays, dayOfWeekFor, todayInTz } from '@/lib/game/dates';
 import type { HybridDungeonMaster } from '@/lib/ai/hybrid';
 import { must, type Db } from './util';
@@ -6,12 +6,14 @@ import { loadPlayer, type Player } from './player';
 import { ensureDailyState } from './daily';
 import { ensureLastWeekReport } from './reports';
 import { notify, prefAllows } from './notify';
+import { logEvent } from './logger';
 
 export function cronAuthorized(req: Request): boolean {
-  const secret = process.env.CRON_SECRET;
+  const secret = process.env.CRON_SECRET?.trim();
   if (!secret) return false; // never open by default
-  const got = Buffer.from(req.headers.get('authorization') ?? ''), want = Buffer.from(`Bearer ${secret}`);
-  return got.length === want.length && timingSafeEqual(got, want);
+  const gotDigest = createHash('sha256').update(req.headers.get('authorization') ?? '').digest();
+  const wantDigest = createHash('sha256').update(`Bearer ${secret}`).digest();
+  return timingSafeEqual(gotDigest, wantDigest);
 }
 export interface Page { offset: number; limit: number }
 export function pageFrom(req: Request): Page {
@@ -23,9 +25,10 @@ async function forEachPlayer(db: Db, fn: (p: Player) => Promise<void>, page: Pag
   let failed = 0;
   for (let i = 0; i < rows.length; i += 5) {
     await Promise.all(rows.slice(i, i + 5).map(async (r) => {
-      try { const p = await loadPlayer(db, r.user_id); if (p) await fn(p); } catch (e) { failed++; console.error('[cron]', (e as Error).message); }
+      try { const p = await loadPlayer(db, r.user_id); if (p) await fn(p); } catch (e) { failed++; logEvent('error', 'cron_player_failed', { userId: r.user_id, error: (e as Error).message }); }
     }));
   }
+  logEvent('info', 'cron_batch_complete', { processed: rows.length, failed, offset: page.offset });
   return { processed: rows.length, failed, nextOffset: rows.length === page.limit ? page.offset + page.limit : null };
 }
 /** Pre-generates today's board (so the morning push is real) and, on Mondays, last week's report. */

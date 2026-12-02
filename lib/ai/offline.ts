@@ -1,4 +1,4 @@
-import type { BossContext, BossDraft, BriefingContext, CoachContext, CoachTurn, DMResult, DungeonMaster, GoalInput, QuestContext, QuestDraft, QuestType, StatName, WeeklyReportContent, WeeklyReportContext } from '@/lib/types';
+import type { BossContext, BossDraft, BriefingContext, CoachContext, CoachTurn, DMResult, Difficulty, DungeonMaster, GoalInput, QuestContext, QuestDraft, QuestType, StatName, WeeklyReportContent, WeeklyReportContext } from '@/lib/types';
 import { STAT_LABELS } from '@/lib/types';
 import { daysBetween } from '@/lib/game/dates';
 import { TAGS, inferTags, normalizeTags } from '@/lib/game/rewards';
@@ -162,5 +162,36 @@ export class OfflineDungeonMaster implements DungeonMaster {
       reply = `You are level ${ctx.level} in ${ctx.campaignName}${ctx.currentStreak ? ` with a ${ctx.currentStreak}-day streak` : ''}. ${ctx.completedToday ? `${ctx.completedToday} quest${ctx.completedToday > 1 ? 's' : ''} done today. ` : ''}${next ? `Next best move: "${next}".` : 'Nothing pending, so you are free to level up something new.'}`;
     }
     return ok(reply);
+  }
+
+  async generateCustomQuests(prompt: string, _ctx?: { characterName: string; level: number; stats: Record<StatName, number>; difficulty: Difficulty; campaignName: string }): Promise<DMResult<Array<{ title: string; description: string; type: QuestType; tags: string[] }>>> {
+    const p = prompt.toLowerCase();
+    const cleaned = cleanText(prompt, 50);
+    if (/(code|dev|program|react|next|node|python|java|api|sql|database|bug|git|fullstack|frontend|backend|dsa|leetcode|algo)/i.test(p)) {
+      return ok([
+        { type: 'main', title: `Code Architecture: Core sprint on ${cleaned}`, description: 'Construct and test the main functionality. Write clean code and keep your terminal green.', tags: ['coding_practice', 'deep_work'] },
+        { type: 'side', title: 'Problem Solving: Solve 1 algorithmic challenge', description: 'Sharpen your analytical problem-solving speed with an active coding exercise.', tags: ['coding_practice', 'study'] },
+        { type: 'daily_challenge', title: 'Deep Focus Sprint: 45 minutes zero distractions', description: 'No social media or browser tab jumping. Pure developer flow state.', tags: ['deep_work', 'meditation'] },
+      ]);
+    }
+    if (/(study|exam|calculus|revision|test|quiz|semester|math|physics|college|notes|read|learn)/i.test(p)) {
+      return ok([
+        { type: 'main', title: `Deep Study Session: Focus on ${cleaned}`, description: 'Master the hardest concepts today. Take active notes and summarize formulas.', tags: ['study', 'deep_work'] },
+        { type: 'side', title: 'Active Recall: 25 minutes self-testing', description: 'Test yourself without looking at notes to lock knowledge into long-term memory.', tags: ['study', 'reading'] },
+        { type: 'daily_challenge', title: 'Unbroken Focus: Complete 2 Pomodoro blocks', description: 'Stay seated and immersed until the timer chimes.', tags: ['deep_work', 'study'] },
+      ]);
+    }
+    if (/(gym|workout|fitness|run|cardio|lift|weights|pushup|health|diet|walk|steps)/i.test(p)) {
+      return ok([
+        { type: 'main', title: `Physical Conditioning: ${cleaned}`, description: 'Push through your scheduled workout with full intensity and disciplined form.', tags: ['gym', 'cardio'] },
+        { type: 'side', title: 'Hydration & Mobility: 2L water & 10m stretch', description: 'Hydrate your body and stretch your joints to accelerate recovery.', tags: ['hydration', 'sleep'] },
+        { type: 'daily_challenge', title: 'Peak Effort: One extra set to failure', description: 'Give everything you have on the final set. Growth happens at the boundary.', tags: ['gym', 'hydration'] },
+      ]);
+    }
+    return ok([
+      { type: 'main', title: `Primary Quest: Execute ${cleanText(prompt, 60)}`, description: 'Tackle the most important priority on your plate today without hesitation.', tags: ['deep_work', 'admin'] },
+      { type: 'side', title: 'Environment Reset: Clear workspace and organize tools', description: 'A clutter-free physical space creates mental clarity and momentum.', tags: ['admin', 'writing'] },
+      { type: 'daily_challenge', title: 'Unstoppable Momentum: 30 minutes single-tasking', description: 'Pick one crucial task and execute it with singular focus.', tags: ['deep_work', 'meditation'] },
+    ]);
   }
 }

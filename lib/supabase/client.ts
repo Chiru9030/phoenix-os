@@ -1,6 +1,15 @@
 import { createBrowserClient } from '@supabase/ssr';
 import { supabaseAnonKey } from '@/lib/env';
-/** Browser client: used ONLY for sign-in/up/out. All game data flows through the server. */
+
+/** Browser client: resolves runtime container config first, falling back to build-time NEXT_PUBLIC env. */
 export function createClient() {
-  return createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, supabaseAnonKey());
+  const ds = typeof document !== 'undefined' ? document.body?.dataset : undefined;
+  const runtimeUrl = ds?.supabaseUrl?.trim();
+  const runtimeAnon = ds?.supabaseAnonKey?.trim();
+  const url = (runtimeUrl && runtimeUrl.startsWith('http')) ? runtimeUrl : (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
+  const key = runtimeAnon || supabaseAnonKey();
+  if (!url || !key) {
+    throw new Error('Supabase runtime configuration is missing. Configure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.');
+  }
+  return createBrowserClient(url, key);
 }
