@@ -3,29 +3,67 @@ import { LlmDungeonMaster, anthropicTransport, openaiTransport, type LlmTranspor
 import { OfflineDungeonMaster } from './offline';
 import { CRISIS_REPLY, looksLikeCrisis } from './sanitize';
 
+export type AiActiveMode = 'live' | 'fallback' | 'offline';
+
+export interface AiTelemetry {
+  configuredProvider: string;
+  activeMode: AiActiveMode;
+  lastErrorMessage: string | null;
+  lastCheckedAt: string | null;
+}
+
 /**
- * "Hybrid, auto-upgrades": if an LLM provider is configured it is tried first for every call;
- * on ANY failure (bad key, rate limit, timeout, malformed output) we silently use the offline
- * engine instead, so the game never breaks and never blocks on a third party.
+ * "Hybrid, auto-upgrades": tries the configured LLM provider first, records execution
+ * telemetry (live / fallback / offline) so errors never fail silently, and falls back
+ * to the deterministic offline engine on any error or timeout.
  */
 export class HybridDungeonMaster implements DungeonMaster {
   readonly name: string;
   private readonly offline = new OfflineDungeonMaster();
   private readonly primary: LlmDungeonMaster | null;
+  private _telemetry: AiTelemetry;
+
   constructor(transport: LlmTransport | null, private readonly warn: (msg: string) => void = (m) => console.warn(m)) {
     this.primary = transport ? new LlmDungeonMaster(transport) : null;
     this.name = this.primary ? `hybrid(${this.primary.name} → offline)` : 'offline';
+    this._telemetry = {
+      configuredProvider: transport ? `${transport.provider}:${transport.model}` : 'none',
+      activeMode: this.primary ? 'live' : 'offline',
+      lastErrorMessage: null,
+      lastCheckedAt: null,
+    };
   }
+
   get usesLlm() { return this.primary !== null; }
+  get telemetry(): AiTelemetry { return { ...this._telemetry }; }
   secretQuest(ctx: QuestContext): QuestDraft { return this.offline.secretQuest(ctx); }
 
   private async attempt<T>(label: string, llm: (p: LlmDungeonMaster) => Promise<DMResult<T>>, off: () => Promise<DMResult<T>>): Promise<DMResult<T>> {
     if (this.primary) {
-      try { return await llm(this.primary); }
-      catch (e) { this.warn(`[dungeon-master] ${label} via ${this.primary.name} failed, using offline engine: ${(e as Error).message.slice(0, 160)}`); }
+      try {
+        const res = await llm(this.primary);
+        this._telemetry = {
+          ...this._telemetry,
+          activeMode: 'live',
+          lastErrorMessage: null,
+          lastCheckedAt: new Date().toISOString(),
+        };
+        return res;
+      } catch (e) {
+        const rawMsg = (e as Error).message.slice(0, 160);
+        const msg = rawMsg.replace(/(sk-[a-zA-Z0-9_-]+|AIza[0-9A-Za-z_-]+)/g, '[REDACTED]');
+        this._telemetry = {
+          ...this._telemetry,
+          activeMode: 'fallback',
+          lastErrorMessage: msg,
+          lastCheckedAt: new Date().toISOString(),
+        };
+        this.warn(`[system-tactician] ${label} via ${this.primary.name} failed, using offline engine: ${msg}`);
+      }
     }
     return off();
   }
+
   generateDailyQuests(ctx: QuestContext) { return this.attempt('quests', (p) => p.generateDailyQuests(ctx), () => this.offline.generateDailyQuests(ctx)); }
   generateBriefing(ctx: BriefingContext) { return this.attempt('briefing', (p) => p.generateBriefing(ctx), () => this.offline.generateBriefing(ctx)); }
   generateBoss(ctx: BossContext) { return this.attempt('boss', (p) => p.generateBoss(ctx), () => this.offline.generateBoss(ctx)); }
@@ -49,11 +87,10 @@ export class HybridDungeonMaster implements DungeonMaster {
 type Env = Record<string, string | undefined>;
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/openai';
 /**
- * Picks the Dungeon Master from the environment.
+ * Picks the AI engine from the environment:
  *  • No keys           → offline engine (zero setup, zero cost).
- *  • Keys present      → first of Anthropic → OpenAI → Gemini, automatically ("hybrid, auto-upgrades").
- *  • DM_PROVIDER=offline|anthropic|openai|gemini|ollama forces a choice. Ollama (local models) is never auto-selected.
- * Whatever is chosen, any failure at call time falls back to the offline engine.
+ *  • Keys present      → first of Anthropic → OpenAI → Gemini, automatically.
+ *  • DM_PROVIDER=offline|anthropic|openai|gemini|ollama forces a choice.
  */
 export function getDungeonMaster(env: Env = process.env, fetchImpl?: typeof fetch): HybridDungeonMaster {
   const forced = env.DM_PROVIDER?.trim().toLowerCase();

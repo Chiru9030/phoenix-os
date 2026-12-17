@@ -82,6 +82,7 @@ export interface QuestContext {
   goals: GoalInput[];
   habits: HabitInput[];
   doubleXpActive: boolean;
+  yesterdayStats?: { completed: number; total: number };
 }
 
 export interface BossDraft { name: string; description: string }

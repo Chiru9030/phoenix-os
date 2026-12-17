@@ -1,34 +1,32 @@
 /**
- * Native Mobile Haptic Feedback Engine
- * Leverages the Vibration API on mobile browsers & PWAs
+ * Mobile Haptic Feedback Engine (disabled by default unless explicitly enabled in Settings).
  */
 export type HapticTone = 'light' | 'medium' | 'heavy' | 'success' | 'levelup' | 'error';
 
-export function triggerHaptic(tone: HapticTone = 'light'): void {
-  if (typeof window === 'undefined' || !('vibrate' in navigator)) return;
+export function triggerHaptic(tone: HapticTone = 'light', enabled = false): void {
+  if (!enabled || typeof window === 'undefined' || !('vibrate' in navigator)) return;
   try {
     switch (tone) {
       case 'light':
-        navigator.vibrate(12);
+        navigator.vibrate(10);
         break;
       case 'medium':
-        navigator.vibrate(28);
+        navigator.vibrate(24);
         break;
       case 'heavy':
-        navigator.vibrate(45);
+        navigator.vibrate(40);
         break;
       case 'success':
-        navigator.vibrate([15, 30, 25]); // Double tap pulse
+        navigator.vibrate([12, 24, 18]);
         break;
       case 'levelup':
-        navigator.vibrate([30, 50, 40, 60, 50]); // Fanfare burst
+        navigator.vibrate([24, 40, 32]);
         break;
       case 'error':
-        navigator.vibrate([50, 40, 50]);
+        navigator.vibrate([40, 32, 40]);
         break;
     }
-  } catch (err) {
-    // Ignore unsupported browser environments
-    console.debug('[haptics]', err instanceof Error ? err.message : String(err));
+  } catch {
+    // Ignore unsupported browser environments silently
   }
 }

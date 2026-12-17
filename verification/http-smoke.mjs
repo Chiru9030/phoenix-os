@@ -23,7 +23,7 @@ await t('private API answers 401 JSON to visitors', async () => { const r = awai
 await t('cron endpoints refuse requests without the secret', async () => { assert.equal((await req('/api/cron/morning', { auth: false })).status, 401); assert.equal((await req('/api/cron/morning', { auth: false, headers: { authorization: 'Bearer wrong' } })).status, 401); });
 await t('signed-in user without a character is sent to /onboarding', async () => { const r = await req('/dashboard'); assert.equal(r.status, 307); assert.match(r.headers.get('location'), /\/onboarding/); });
 await t('API refuses play before character creation (409)', async () => assert.equal((await req('/api/day')).status, 409));
-await t('onboarding page renders the wizard', async () => { const r = await html('/onboarding'); assert.equal(r.status, 200); assert.match(r.h, /Who walks into the story/); });
+await t('onboarding page renders the wizard', async () => { const r = await html('/onboarding'); assert.equal(r.status, 200); assert.match(r.h, /Set up your profile/); });
 await t('character creation validates input (400)', async () => assert.equal((await req('/api/onboarding', { method: 'POST', body: { name: 'A', characterClass: 'Warrior', campaignSlug: 'general' } })).status, 400));
 await t('cross-site POST is blocked (403 CSRF)', async () => assert.equal((await req('/api/onboarding', { method: 'POST', headers: { origin: 'https://evil.example' }, body: { name: 'Aria', characterClass: 'Artificer', campaignSlug: 'placement' } })).status, 403));
 await t('character is created', async () => { const r = await req('/api/onboarding', { method: 'POST', body: { name: 'Aria', characterClass: 'Artificer', campaignSlug: 'placement', focusStats: ['coding_skill'], difficulty: 'normal', timezone: 'Asia/Kolkata' } }); assert.equal(r.status, 200, await r.clone().text()); });
@@ -49,7 +49,7 @@ await t('GET /api/day builds a board from them (+ briefing, weekly boss)', async
 await t('regenerating the same day is idempotent', async () => { const again = await (await req('/api/day')).json(); assert.deepEqual(again.quests.map((q) => q.id).sort(), day.quests.map((q) => q.id).sort()); });
 
 console.log('every page renders for a signed-in player');
-const PAGES = { '/dashboard': [/Today(&#x27;|&#39;|')s quests/, /Aria/], '/quests': [/Quest Board/, /Complete Database Assignment/], '/tasks': [/Goals &amp; Habits/, /New goal/], '/character': [/Attributes/, /Artificer/], '/inventory': [/Inventory/, /Titles/], '/skills': [/Skill Tree/, /Iron Habit/], '/achievements': [/First Victory/], '/story': [/Chapter I/, /Resume Forge/], '/campaigns': [/Fitness Campaign/, /Active/], '/rewards': [/Rewards Shop/, /Watch a movie/], '/reports': [/Weekly Reports/], '/coach': [/AI Coach/], '/guild': [/Found a guild/], '/friends': [/Find a player/], '/leaderboard': [/Leaderboard/, /This week/], '/settings': [/Timezone/, /Sound effects/] };
+const PAGES = { '/dashboard': [/Today(&#x27;|&#39;|')s quests/, /Aria/], '/quests': [/Quest Board/, /Complete Database Assignment/], '/tasks': [/Plan/, /New goal/], '/character': [/4 Core Pillars/, /Artificer/], '/inventory': [/Inventory/, /Titles/], '/skills': [/Skill Tree/, /Iron Habit/], '/achievements': [/First Victory/], '/story': [/Chapter I/, /Resume Forge/], '/campaigns': [/Fitness Campaign/, /Active/], '/rewards': [/Rewards Shop/, /Watch a movie/], '/reports': [/Weekly Reports/], '/coach': [/AI Coach/], '/guild': [/Found a guild/], '/friends': [/Find a player/], '/leaderboard': [/Leaderboard/, /This week/], '/settings': [/Timezone/, /Sound effects/] };
 for (const [p, res] of Object.entries(PAGES)) await t(p, async () => { const r = await html(p); assert.equal(r.status, 200, `status ${r.status}`); assert.doesNotMatch(r.h, /Application error|A wild bug appeared/); for (const re of res) assert.match(r.h, re); });
 
 console.log('playing');
@@ -62,7 +62,7 @@ await t('complete the boss quest through the API', async () => {
 await t('completing twice is rejected (409)', async () => assert.equal((await req('/api/quests/complete', { method: 'POST', body: { questId: day.quests.find((x) => x.title === 'Complete Database Assignment').id } })).status, 409));
 await t('malformed quest id is rejected (400)', async () => assert.equal((await req('/api/quests/complete', { method: 'POST', body: { questId: 'nope' } })).status, 400));
 await t('dashboard now shows the streak and rewards; player leads the leaderboard', async () => { const d = await html('/dashboard'); assert.match(d.h, /Streak/); const l = await html('/leaderboard'); assert.match(l.h, /Aria/); });
-await t('quest board lists it under completed', async () => { const r = await html('/quests'); assert.match(r.h, /Completed today/); });
+await t('quest board lists it under completed', async () => { const r = await html('/quests'); assert.match(r.h, /Completed \(1\)|Completed today/); });
 await t('coach answers; crisis message gets the safety reply', async () => {
   const a = await (await req('/api/coach', { method: 'POST', body: { message: 'what should I do today?' } })).json(); assert.ok(a.reply.length > 20);
   const c = await (await req('/api/coach', { method: 'POST', body: { message: 'I want to end my life' } })).json(); assert.match(c.reply, /local emergency/);

@@ -1,11 +1,15 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { EMPTY_STATS } from '@/lib/types';
 import { ALL_TAGS } from '@/lib/game/rewards';
+import { damageForQuest } from '@/lib/game/bosses';
+import { computePillars } from '@/lib/game/pillars';
 import { getDungeonMaster, HybridDungeonMaster } from '@/lib/ai/hybrid';
+import { LlmError, type LlmTransport } from '@/lib/ai/llm';
+import { OfflineDungeonMaster } from '@/lib/ai/offline';
 import { cronAuthorized } from '@/lib/server/cron';
 import { logEvent } from '@/lib/server/logger';
 import { checkRateLimit, resetMemoryRateLimitStore } from '@/lib/server/rate-limit';
-import { resolveBossDamage } from '@/lib/server/quests';
 
 const savedEnv = { ...process.env };
 
@@ -146,35 +150,127 @@ test('HybridDungeonMaster.generateCustomQuests uses LLM when configured and fall
   }
 });
 
-test('resolveBossDamage invokes remote combat engine when configured and falls back on error', async () => {
-  const playerStub: any = {
-    character: { name: 'Hero', character_class: 'Striker', level: 5 },
-    streak: { current_streak: 4 },
-    stats: { discipline: 10 },
+test('damageForQuest computes local boss strike damage cleanly', () => {
+  assert.equal(damageForQuest(100, 'side'), 100);
+  assert.equal(damageForQuest(100, 'main'), 100);
+  assert.equal(damageForQuest(100, 'boss_fight'), 200);
+});
+
+test('computePillars rolls up 10 character stats into Build, Mind, Body, and Discipline pillars', () => {
+  const { pillars, maxScore } = computePillars({
+    coding_skill: 9,
+    creativity: 3,
+    finance: 6,
+    intelligence: 8,
+    wisdom: 4,
+    strength: 10,
+    health: 6,
+    discipline: 9,
+    communication: 3,
+    charisma: 6,
+  });
+  assert.equal(pillars.length, 4);
+  assert.deepEqual(
+    pillars.map((p) => [p.label, p.score]),
+    [
+      ['Build', 6],
+      ['Mind', 6],
+      ['Body', 8],
+      ['Discipline', 6],
+    ],
+  );
+  assert.equal(maxScore, 10);
+});
+
+test('OfflineDungeonMaster outputs crisp System Tactician copy with zero medieval lore', async () => {
+  const dm = new OfflineDungeonMaster();
+  const forbidden = /\b(realm|kingdom|chronicler|adventurer|sword|scroll|wraith|hydra|wyrm|dragon|citadel|labyrinth|fortress)\b/i;
+
+  const ctx = {
+    characterName: 'Alex',
+    level: 4,
+    stats: { ...EMPTY_STATS, coding_skill: 12, discipline: 10, strength: 2, health: 2, intelligence: 8, wisdom: 6 },
+    campaignSlug: 'placement',
+    campaignName: 'Placement Sprint',
+    currentStreak: 5,
+    isoDate: '2026-12-17',
+    dayName: 'Thursday',
+    dayOfWeek: 4,
+    isWeekend: false,
+    difficulty: 'normal' as const,
+    focusStats: [],
+    recentTitles: [],
+    goals: [{ id: 'g1', title: 'Ship Auth Tests', tags: ['coding_practice'], questType: 'main' as const, dueDate: '2026-12-18' }],
+    habits: [{ id: 'h1', title: 'Read 20 pages', tags: ['reading'], questType: 'daily_challenge' as const }],
+    doubleXpActive: false,
+    yesterdayStats: { completed: 3, total: 4 },
   };
-  const bossStub: any = { name: 'Hydra', current_hp: 500, max_hp: 500, difficulty: 'hard' };
-  const questStub: any = { quest_type: 'boss_fight', tags: ['deep_work'] };
 
-  process.env.COMBAT_ENGINE_URL = 'http://combat.internal:8080';
-  process.env.COMBAT_ENGINE_TOKEN = 'secret-combat-token';
-  let capturedBody: Record<string, unknown> = {};
-  let capturedHeader: string | null = null;
-  const remote = await resolveBossDamage(playerStub, questStub, bossStub, 100, async (_url, init) => {
-    capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-    capturedHeader = (init?.headers as Record<string, string> | undefined)?.['X-Combat-Token'] ?? null;
-    return new Response(JSON.stringify({ damageDealt: 185 }), { status: 200 });
-  });
-  assert.deepEqual(remote, { damage: 185, engine: 'remote' });
-  assert.equal(capturedHeader, 'secret-combat-token');
-  assert.equal(capturedBody.characterName, 'Hero');
-  assert.equal(capturedBody.level, 5);
-  assert.ok(Number(capturedBody.baseDamage) >= 1);
-  assert.deepEqual(capturedBody.tags, ['deep_work']);
-  assert.deepEqual(capturedBody.characterStats, { discipline: 10 });
+  const quests = (await dm.generateDailyQuests(ctx)).value;
+  const briefing = (await dm.generateBriefing({ ...ctx, drafts: quests })).value;
+  const boss = (await dm.generateBoss({ characterName: 'Alex', level: 4, campaignSlug: 'placement', campaignName: 'Placement Sprint', difficulty: 'normal', seed: 'seed1' })).value;
+  const custom = (await dm.generateCustomQuests('Refactor SQL queries', { characterName: 'Alex', level: 4, stats: ctx.stats, difficulty: 'normal', campaignName: 'Placement Sprint' })).value;
 
-  const fallback = await resolveBossDamage(playerStub, questStub, bossStub, 100, async () => {
-    throw new Error('connection refused');
+  // Briefing: max 2 short sentences, grounded in weakest pillar (Body), yesterday count, and primary target
+  const sentenceCount = briefing.split(/[.!?]+/).filter((s) => s.trim().length > 0).length;
+  assert.ok(sentenceCount <= 2, `Expected max 2 sentences, got ${sentenceCount}: ${briefing}`);
+  assert.ok(briefing.includes('3/4 done yesterday'), briefing);
+  assert.ok(briefing.includes('Body'), briefing);
+  assert.ok(briefing.includes('Ship Auth Tests'), briefing);
+  assert.equal(forbidden.test(briefing), false, `Forbidden medieval word in briefing: ${briefing}`);
+  assert.equal(forbidden.test(boss.name + ' ' + boss.description), false, `Forbidden word in boss: ${boss.name}`);
+  for (const q of [...quests, ...custom]) {
+    assert.equal(forbidden.test(q.title + ' ' + q.description), false, `Forbidden word in quest: ${q.title} — ${q.description}`);
+  }
+});
+
+test('HybridDungeonMaster tracks live / fallback / offline execution telemetry accurately', async () => {
+  // 1. Offline mode (no provider)
+  const off = new HybridDungeonMaster(null);
+  assert.deepEqual(off.telemetry, {
+    configuredProvider: 'none',
+    activeMode: 'offline',
+    lastErrorMessage: null,
+    lastCheckedAt: null,
   });
-  assert.equal(fallback.engine, 'local');
-  assert.ok(fallback.damage > 0);
+
+  // 2. Fallback on HTTP error -> captures error + recovers cleanly to live on next success
+  let shouldFail = true;
+  const flakyTransport: LlmTransport = {
+    provider: 'gemini',
+    model: 'gemini-3.5-flash-lite',
+    json: async () => ({}),
+    text: async () => {
+      if (shouldFail) throw new LlmError('HTTP 404: model not found sk-secret123', 404);
+      return 'Day 3 streak (2/3 done yesterday) — lowest pillar: Mind. Primary target: "Ship API".';
+    },
+  };
+
+  const dm = new HybridDungeonMaster(flakyTransport, () => {});
+  assert.equal(dm.telemetry.configuredProvider, 'gemini:gemini-3.5-flash-lite');
+  assert.equal(dm.telemetry.activeMode, 'live');
+  assert.equal(dm.telemetry.lastCheckedAt, null);
+
+  const coachCtx = {
+    characterName: 'Alex',
+    level: 2,
+    stats: EMPTY_STATS,
+    currentStreak: 3,
+    campaignName: 'Placement',
+    pendingQuestTitles: ['Ship API'],
+    completedToday: 0,
+    weakestStat: 'discipline' as const,
+  };
+
+  const fbRes = await dm.coach(coachCtx, [], 'Plan my day');
+  assert.equal(fbRes.source, 'offline');
+  assert.equal(dm.telemetry.activeMode, 'fallback');
+  assert.ok(dm.telemetry.lastErrorMessage?.includes('HTTP 404: model not found [REDACTED]'), dm.telemetry.lastErrorMessage ?? '');
+  assert.ok(dm.telemetry.lastCheckedAt && Date.parse(dm.telemetry.lastCheckedAt) > 0);
+
+  shouldFail = false;
+  const liveRes = await dm.coach(coachCtx, [], 'Plan my day');
+  assert.equal(liveRes.source, 'ai');
+  assert.equal(dm.telemetry.activeMode, 'live');
+  assert.equal(dm.telemetry.lastErrorMessage, null);
 });

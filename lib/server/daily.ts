@@ -23,22 +23,24 @@ async function currentChapterTitle(db: Db, p: Player): Promise<string | undefine
 }
 
 export async function buildQuestContext(db: Db, p: Player, today: string, doubleXp: boolean): Promise<QuestContext> {
-  const cid = p.character.id, dow = dayOfWeekFor(today);
-  const [goals, habits, recent, chapter, npc] = await Promise.all([
+  const cid = p.character.id, dow = dayOfWeekFor(today), yesterday = addDays(today, -1);
+  const [goals, habits, recent, yesterdayRows, chapter, npc] = await Promise.all([
     must<GoalRow[]>(db.from('goals').select('*').eq('character_id', cid).eq('status', 'active').order('due_date', { ascending: true, nullsFirst: false }).limit(30)),
     must<HabitRow[]>(db.from('habits').select('*').eq('character_id', cid).eq('active', true).limit(40)),
     must<{ title: string }[]>(db.from('quests').select('title').eq('character_id', cid).gte('quest_date', addDays(today, -7)).lt('quest_date', today).limit(80)),
+    must<{ status: string }[]>(db.from('quests').select('status').eq('character_id', cid).eq('quest_date', yesterday).limit(30)),
     currentChapterTitle(db, p),
     p.character.active_campaign_id ? must<{ name: string }[]>(db.from('npcs').select('name').eq('campaign_id', p.character.active_campaign_id).limit(1)) : Promise.resolve([]),
   ]);
   return {
-    characterName: p.character.name, level: p.character.level, stats: p.stats, campaignSlug: p.campaign?.slug ?? 'general', campaignName: p.campaign?.name ?? 'The Adventurer\'s Path',
+    characterName: p.character.name, level: p.character.level, stats: p.stats, campaignSlug: p.campaign?.slug ?? 'general', campaignName: p.campaign?.name ?? 'General Track',
     chapterTitle: chapter, npcName: npc[0]?.name, isoDate: today, dayName: dayName(today), dayOfWeek: dow, isWeekend: isWeekend(today), difficulty: p.character.difficulty,
     currentStreak: streakStatus(today, p.streak.last_active_date, p.streak.current_streak, p.streak.freeze_tokens).display, focusStats: p.character.focus_stats,
     recentTitles: recent.map((r) => r.title),
     goals: goals.map((g) => ({ id: g.id, title: g.title, tags: g.tags, questType: g.quest_type, dueDate: g.due_date, notes: g.notes })),
     habits: habits.filter((h) => h.days_of_week.includes(dow)).map((h) => ({ id: h.id, title: h.title, tags: h.tags, questType: h.quest_type })),
     doubleXpActive: doubleXp,
+    yesterdayStats: { completed: yesterdayRows.filter((r) => r.status === 'completed').length, total: yesterdayRows.length },
   };
 }
 

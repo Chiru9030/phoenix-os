@@ -1,47 +1,153 @@
 'use client';
-import { Check, Sparkles } from 'lucide-react';
-import { Badge } from '@/components/ui/primitives';
-import { Button } from '@/components/ui/button';
-import { GameIcon } from './icons';
-import { TAGS } from '@/lib/game/rewards';
-import { QUEST_TYPE_LABELS, type QuestType } from '@/lib/types';
+import { Check, Loader2, Play } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import type { QuestType } from '@/lib/types';
 
-export interface QuestLite { id: string; quest_type: QuestType; title: string; description: string; tags: string[]; xp_reward: number; gold_reward: number; status: 'pending' | 'completed' | 'expired'; source: string; double_xp: boolean }
-const SEAL: Record<QuestType, { icon: string; ring: string; bar: string; text: string }> = {
-  main: { icon: 'crown', ring: 'border-gold bg-gold/15', bar: 'bg-gold', text: 'text-gold-bright' },
-  side: { icon: 'scroll', ring: 'border-arcane bg-arcane/15', bar: 'bg-arcane', text: 'text-arcane-bright' },
-  daily_challenge: { icon: 'sparkles', ring: 'border-sage bg-sage/15', bar: 'bg-sage', text: 'text-sage-bright' },
-  boss_fight: { icon: 'skull', ring: 'border-ember bg-ember/15', bar: 'bg-ember', text: 'text-ember-bright' },
+export interface QuestLite {
+  id: string;
+  quest_type: QuestType;
+  title: string;
+  description: string;
+  tags: string[];
+  xp_reward: number;
+  gold_reward: number;
+  status: 'pending' | 'completed' | 'expired';
+  source: string;
+  double_xp: boolean;
+  habit_id?: string | null;
+}
+
+const TAG_PILL: Record<string, string> = {
+  coding_practice: 'CODE',
+  internship: 'CODE',
+  gym: 'BODY',
+  cardio: 'BODY',
+  health: 'BODY',
+  sleep: 'BODY',
+  hydration: 'BODY',
+  study: 'MIND',
+  reading: 'MIND',
+  meditation: 'MIND',
+  deep_work: 'MIND',
+  writing: 'MIND',
+  finance: 'FIN',
+  creative: 'BUILD',
+  networking: 'COMMS',
+  speaking: 'COMMS',
+  admin: 'OPS',
+  wake_up_early: 'OPS',
 };
-/** A quest as a wax-sealed scroll: the seal's colour and glyph tell you the quest type at a glance. */
-export function QuestCard({ quest, done, busy, onComplete }: { quest: QuestLite; done: boolean; busy: boolean; onComplete: () => void }) {
-  const s = SEAL[quest.quest_type];
+
+const TYPE_FALLBACK_PILL: Record<QuestType, string> = {
+  boss_fight: 'BOSS',
+  main: 'CORE',
+  side: 'TASK',
+  daily_challenge: 'HABIT',
+};
+
+function resolveTagPill(tags: string[], type: QuestType): string {
+  for (const t of tags) {
+    if (TAG_PILL[t]) return TAG_PILL[t];
+  }
+  return TYPE_FALLBACK_PILL[type];
+}
+
+export function QuestCard({
+  quest,
+  done,
+  busy,
+  isFocused = false,
+  verifiedMinutes = null,
+  onComplete,
+  onFocus,
+}: {
+  quest: QuestLite;
+  done: boolean;
+  busy: boolean;
+  isFocused?: boolean;
+  verifiedMinutes?: number | null;
+  onComplete: () => void;
+  onFocus?: () => void;
+}) {
+  const isMain = quest.quest_type === 'main' || quest.quest_type === 'boss_fight';
+  const isBoss = quest.quest_type === 'boss_fight';
+  const isDailyHabit = quest.quest_type === 'daily_challenge' || !!quest.habit_id;
+  const supportsFocus = !done && !isDailyHabit && !!onFocus;
+  const xp = quest.xp_reward * (quest.double_xp ? 2 : 1);
+  const pill = resolveTagPill(quest.tags, quest.quest_type);
+
   return (
-    <article className={cn('card relative overflow-hidden transition-opacity', done && 'opacity-60')} aria-label={`${QUEST_TYPE_LABELS[quest.quest_type]}: ${quest.title}`}>
-      <span className={cn('absolute inset-y-0 left-0 w-1.5', s.bar)} aria-hidden />
-      <div className="p-4 pl-6 sm:flex sm:items-start sm:gap-4">
-        <div className="flex min-w-0 flex-1 items-start gap-4">
-          <div className={cn('relative mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 shadow-[inset_0_-3px_6px_rgba(0,0,0,0.35)]', s.ring, done && 'grayscale')}>
-            {done ? <Check className="h-5 w-5 text-sage-bright" aria-hidden /> : <GameIcon name={s.icon} className={cn('h-5 w-5', s.text)} />}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={cn('label-caps', s.text)}>{QUEST_TYPE_LABELS[quest.quest_type]}</span>
-              {quest.double_xp && !done && <Badge tone="gold">2× XP today</Badge>}
-              {quest.source === 'event' && <Badge tone="arcane">Secret</Badge>}
-              {quest.source === 'ai' && <Badge tone="muted" title="Written by the AI Dungeon Master"><Sparkles className="h-3 w-3" aria-hidden />AI</Badge>}
-            </div>
-            <h3 className={cn('mt-1 font-display text-lg font-semibold leading-snug', done && 'line-through decoration-parchment-dim')}>{quest.title}</h3>
-            <p className="mt-1 text-sm leading-relaxed text-parchment-muted">{quest.description}</p>
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <Badge tone="gold" className="num">+{quest.xp_reward * (quest.double_xp ? 2 : 1)} XP</Badge>
-              <Badge tone="gold" className="num">+{quest.gold_reward} Gold</Badge>
-              {quest.tags.filter((t) => TAGS[t]).map((t) => <Badge key={t}>{TAGS[t].label}</Badge>)}
-            </div>
-          </div>
-        </div>
-        {!done && <Button variant="gold" size="sm" className="mt-3 w-full shrink-0 sm:mt-1 sm:w-auto" onClick={onComplete} loading={busy} aria-label={`Complete quest: ${quest.title}`}>Complete</Button>}
+    <article
+      className={cn(
+        'group flex items-center gap-3 rounded-lg border border-[#222228] bg-[#111114] px-3.5 py-2.5 transition-colors',
+        !done && 'hover:border-[#2E2E36]',
+        !done && isMain && 'border-l-2 border-l-[#F97316]',
+        !done && isBoss && 'border-l-2 border-l-[#EF4444]',
+        isFocused && !done && 'border-[#F97316]/60 bg-[#18181C]',
+        done && 'opacity-60',
+      )}
+      aria-label={`${pill}: ${quest.title}`}
+    >
+      <button
+        type="button"
+        onClick={onComplete}
+        disabled={done || busy}
+        aria-label={done ? `Completed: ${quest.title}` : `Complete quest: ${quest.title}`}
+        className={cn(
+          'flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border transition-colors',
+          done
+            ? 'border-[#22C55E]/60 bg-[#22C55E]/15 text-[#22C55E]'
+            : 'border-[#2E2E36] bg-[#18181C] text-transparent hover:border-[#F97316]',
+        )}
+      >
+        {busy ? (
+          <Loader2 className="h-3 w-3 animate-spin text-[#F97316]" aria-hidden />
+        ) : (
+          <Check
+            className={cn('h-3.5 w-3.5', done ? 'opacity-100' : 'opacity-0 group-hover:opacity-30 group-hover:text-[#F97316]')}
+            aria-hidden
+          />
+        )}
+      </button>
+
+      <div className="min-w-0 flex-1">
+        <p className={cn('truncate text-sm font-medium text-[#FAFAFA]', done && 'line-through text-[#71717A]')}>
+          {quest.title}
+        </p>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        {done && verifiedMinutes ? (
+          <span className="num rounded border border-[#22C55E]/40 bg-[#22C55E]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#22C55E]">
+            Verified Focus · {verifiedMinutes}m
+          </span>
+        ) : null}
+
+        {supportsFocus && (
+          <button
+            type="button"
+            onClick={onFocus}
+            disabled={busy}
+            className={cn(
+              'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors',
+              isFocused
+                ? 'border-[#F97316] bg-[#F97316]/20 text-[#F97316]'
+                : isMain
+                ? 'border-[#F97316]/40 bg-[#F97316]/10 text-[#FB923C] hover:bg-[#F97316]/20'
+                : 'border-[#222228] bg-[#18181C] text-[#A1A1AA] hover:border-[#2E2E36] hover:text-[#FAFAFA]',
+            )}
+          >
+            <Play className="h-2.5 w-2.5 fill-current" aria-hidden />
+            <span>{isFocused ? 'Active' : 'Focus'}</span>
+          </button>
+        )}
+
+        <span className="rounded border border-[#222228] bg-[#18181C] px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-[#A1A1AA]">
+          {pill}
+        </span>
+        <span className={cn('num text-xs font-medium', done ? 'text-[#71717A]' : 'text-[#F97316]')}>
+          +{xp} XP
+        </span>
       </div>
     </article>
   );

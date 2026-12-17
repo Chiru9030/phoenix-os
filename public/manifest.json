@@ -1,13 +1,13 @@
 {
-  "name": "Phoenix OS · AI-Powered Life RPG",
+  "name": "Phoenix OS · Daily Execution System",
   "short_name": "Phoenix OS",
-  "description": "Turn your real-world tasks and habits into an epic RPG with an AI Dungeon Master.",
+  "description": "Structured daily quests, recurring habits, and progression tracking.",
   "start_url": "/dashboard",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#100f17",
-  "theme_color": "#100f17",
-  "categories": ["productivity", "games", "lifestyle"],
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "categories": ["productivity", "lifestyle"],
   "icons": [
     {
       "src": "/icon.svg",

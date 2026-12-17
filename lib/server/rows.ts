@@ -1,6 +1,6 @@
 import type { BossDifficulty, CharacterStats, Criteria, Difficulty, QuestType, RandomEventType, SkillBranch, StatName } from '@/lib/types';
 
-export interface ProfileRow { id: string; username: string | null; display_name: string | null; avatar_url: string | null; timezone: string; notification_prefs: Record<string, boolean>; sound_enabled: boolean }
+export interface ProfileRow { id: string; username: string | null; display_name: string | null; avatar_url: string | null; timezone: string; notification_prefs: Record<string, unknown>; sound_enabled: boolean }
 export interface CampaignRow { id: string; slug: string; name: string; description: string | null; icon: string | null; theme_color: string | null }
 export interface CharacterRow {
   id: string; user_id: string; name: string; character_class: string; level: number; current_xp: number; lifetime_xp: number; gold: number; avatar_seed: string;

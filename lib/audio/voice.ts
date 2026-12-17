@@ -1,6 +1,6 @@
 /**
- * Web Speech API Voice Narration Engine
- * Synthesizes deep, resonant voice narration for Dungeon Master briefings with zero external API cost.
+ * Web Speech API voice utility.
+ * Disabled by default; remains silent unless explicitly invoked with `enabled: true`.
  */
 let currentUtterance: SpeechSynthesisUtterance | null = null;
 
@@ -10,19 +10,27 @@ export function isSpeechSupported(): boolean {
 
 export function stopSpeaking(): void {
   if (!isSpeechSupported()) return;
-  window.speechSynthesis.cancel();
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // Ignore cleanup failures
+  }
   currentUtterance = null;
 }
 
 export function speakText(
   text: string,
-  callbacks?: {
+  opts?: {
+    enabled?: boolean;
     onStart?: () => void;
     onEnd?: () => void;
     onError?: (err: unknown) => void;
   }
 ): void {
-  if (!isSpeechSupported()) return;
+  if (!opts?.enabled || !isSpeechSupported()) {
+    opts?.onEnd?.();
+    return;
+  }
 
   stopSpeaking();
 
@@ -31,35 +39,19 @@ export function speakText(
 
   const utterance = new SpeechSynthesisUtterance(cleaned);
   currentUtterance = utterance;
+  utterance.pitch = 1.0;
+  utterance.rate = 1.0;
 
-  // Find best atmospheric voice (prefer deep English voices)
-  const voices = window.speechSynthesis.getVoices();
-  const preferredVoice =
-    voices.find((v) => v.lang.startsWith('en') && (v.name.includes('Daniel') || v.name.includes('Google UK English Male') || v.name.includes('Natural') || v.name.includes('Guy'))) ||
-    voices.find((v) => v.lang.startsWith('en')) ||
-    voices[0];
-
-  if (preferredVoice) {
-    utterance.voice = preferredVoice;
-  }
-
-  // Slightly lower pitch and steady cadence for dramatic Dungeon Master presence
-  utterance.pitch = 0.95;
-  utterance.rate = 0.98;
-
-  utterance.onstart = () => {
-    callbacks?.onStart?.();
-  };
-
+  utterance.onstart = () => opts.onStart?.();
   utterance.onend = () => {
     currentUtterance = null;
-    callbacks?.onEnd?.();
+    opts.onEnd?.();
   };
-
   utterance.onerror = (e) => {
     currentUtterance = null;
-    callbacks?.onError?.(e);
+    opts.onError?.(e);
   };
 
+  void currentUtterance;
   window.speechSynthesis.speak(utterance);
 }

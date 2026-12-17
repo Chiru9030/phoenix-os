@@ -16,48 +16,127 @@ const LABEL: Record<Provider, string> = { google: 'Google', github: 'GitHub', ap
 
 export function AuthForm({ mode, next, initialError, providers }: { mode: 'login' | 'signup'; next?: string; initialError?: string; providers: Provider[] }) {
   const router = useRouter();
-  const [email, setEmail] = React.useState(''), [password, setPassword] = React.useState('');
+  const [email, setEmail] = React.useState('');
+  const [password, setPassword] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState(initialError === 'auth' ? 'Sign-in did not complete. Please try again.' : '');
   const [notice, setNotice] = React.useState('');
   const dest = next && next.startsWith('/') && !next.startsWith('//') ? next : mode === 'signup' ? '/onboarding' : '/dashboard';
 
   async function submit(e: React.FormEvent) {
-    e.preventDefault(); setBusy(true); setError(''); setNotice('');
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
     const supabase = createClient();
     try {
       if (mode === 'signup') {
         const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${location.origin}/auth/callback?next=/onboarding` } });
         if (error) throw error;
-        if (data.session) { router.push('/onboarding'); router.refresh(); } else setNotice('Check your email and click the confirmation link to begin.');
+        if (data.session) {
+          router.push('/onboarding');
+          router.refresh();
+        } else {
+          setNotice('Check your email and click the confirmation link to continue.');
+        }
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        router.push(dest); router.refresh();
+        router.push(dest);
+        router.refresh();
       }
-    } catch (err) { setError((err as Error).message || 'Something went wrong.'); } finally { setBusy(false); }
+    } catch (err) {
+      setError((err as Error).message || 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
   }
+
   async function oauth(provider: Provider) {
     setError('');
-    const { error } = await createClient().auth.signInWithOAuth({ provider, options: { redirectTo: `${location.origin}/auth/callback?next=${encodeURIComponent(dest)}` } });
+    const { error } = await createClient().auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: `${location.origin}/auth/callback?next=${encodeURIComponent(dest)}` },
+    });
     if (error) setError(error.message);
   }
+
   return (
-    <div className="card w-full max-w-md p-7">
-      <h1 className="font-display text-2xl font-semibold">{mode === 'signup' ? 'Create your character' : 'Welcome back, adventurer'}</h1>
-      <p className="mt-1 text-sm text-parchment-muted">{mode === 'signup' ? 'Free forever. Your story begins in a minute.' : 'Your quests are waiting.'}</p>
-      {providers.length > 0 && (<><div className="mt-5 grid gap-2">{providers.map((p) => <Button key={p} variant="outline" type="button" onClick={() => oauth(p)}>{ICONS[p]}Continue with {LABEL[p]}</Button>)}</div>
-        <div className="my-5 flex items-center gap-3 text-xs text-parchment-dim"><span className="h-px flex-1 bg-hairline" />or with email<span className="h-px flex-1 bg-hairline" /></div></>)}
+    <div className="w-full max-w-md rounded-xl border border-[#222228] bg-[#111114] p-7">
+      <h1 className="text-xl font-semibold text-[#FAFAFA]">{mode === 'signup' ? 'Create your account' : 'Sign in to Phoenix OS'}</h1>
+      <p className="mt-1 text-sm text-[#A1A1AA]">{mode === 'signup' ? 'Set up your daily execution board in one minute.' : 'Continue where you left off.'}</p>
+
+      {providers.length > 0 && (
+        <>
+          <div className="mt-5 grid gap-2">
+            {providers.map((p) => (
+              <Button key={p} variant="outline" type="button" onClick={() => oauth(p)}>
+                {ICONS[p]}Continue with {LABEL[p]}
+              </Button>
+            ))}
+          </div>
+          <div className="my-5 flex items-center gap-3 text-xs text-[#71717A]">
+            <span className="h-px flex-1 bg-[#222228]" />
+            or with email
+            <span className="h-px flex-1 bg-[#222228]" />
+          </div>
+        </>
+      )}
+
       <form onSubmit={submit} className={providers.length ? '' : 'mt-5'} noValidate>
         <div className="space-y-3">
-          <div><Label htmlFor="email">Email</Label><Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></div>
-          <div><Label htmlFor="password">Password</Label><Input id="password" type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" /></div>
+          <div>
+            <Label htmlFor="email">Email</Label>
+            <Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+          </div>
+          <div>
+            <Label htmlFor="password">Password</Label>
+            <Input
+              id="password"
+              type="password"
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="At least 8 characters"
+            />
+          </div>
         </div>
-        {error && <p role="alert" className="mt-3 rounded-lg border border-ember/50 bg-ember/10 px-3 py-2 text-sm text-ember-bright">{error}</p>}
-        {notice && <p role="status" className="mt-3 rounded-lg border border-sage/40 bg-sage/10 px-3 py-2 text-sm text-sage-bright">{notice}</p>}
-        <Button type="submit" variant="gold" size="lg" className="mt-5 w-full" loading={busy}>{mode === 'signup' ? 'Begin Chapter I' : 'Sign in'}</Button>
+
+        {error && (
+          <p role="alert" className="mt-3 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#F87171]">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="mt-3 rounded-lg border border-[#22C55E]/40 bg-[#22C55E]/10 px-3 py-2 text-xs text-[#4ADE80]">
+            {notice}
+          </p>
+        )}
+
+        <Button type="submit" variant="primary" size="lg" className="mt-5 w-full" loading={busy}>
+          {mode === 'signup' ? 'Create account' : 'Sign in'}
+        </Button>
       </form>
-      <p className="mt-5 text-center text-sm text-parchment-muted">{mode === 'signup' ? <>Already have a character? <Link href="/login" className="font-semibold text-gold hover:text-gold-bright">Sign in</Link></> : <>New here? <Link href="/signup" className="font-semibold text-gold hover:text-gold-bright">Create a character</Link></>}</p>
+
+      <p className="mt-5 text-center text-xs text-[#A1A1AA]">
+        {mode === 'signup' ? (
+          <>
+            Already have an account?{' '}
+            <Link href="/login" className="font-semibold text-[#F97316] hover:text-[#FB923C]">
+              Sign in
+            </Link>
+          </>
+        ) : (
+          <>
+            New here?{' '}
+            <Link href="/signup" className="font-semibold text-[#F97316] hover:text-[#FB923C]">
+              Create account
+            </Link>
+          </>
+        )}
+      </p>
     </div>
   );
 }

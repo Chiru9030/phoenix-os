@@ -2,13 +2,14 @@
 
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
-import { Bot, Key, LogOut, Sparkles } from 'lucide-react';
+import { Bot, CheckCircle2, GitBranch, LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input, Label, Select, Badge } from '@/components/ui/primitives';
+import { Badge, Input, Label, Select } from '@/components/ui/primitives';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/client/api';
 import { STAT_LABELS, STAT_NAMES, type Difficulty, type StatName } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import type { AiTelemetry } from '@/lib/ai/hybrid';
 import { useGame } from './GameProvider';
 
 export interface SettingsData {
@@ -18,6 +19,8 @@ export interface SettingsData {
   difficulty: Difficulty;
   focusStats: StatName[];
   soundEnabled: boolean;
+  hapticsEnabled: boolean;
+  githubUsername: string;
   prefs: {
     morning_quests: boolean;
     boss_reminders: boolean;
@@ -25,12 +28,13 @@ export interface SettingsData {
     daily_summary: boolean;
   };
   dm: string;
+  aiTelemetry: AiTelemetry;
 }
 
 const PREF_LABELS = {
-  morning_quests: 'Morning quest board is ready',
-  boss_reminders: 'Boss about to flee',
-  streak_protection: 'Streak at risk (evening)',
+  morning_quests: 'Morning board ready',
+  boss_reminders: 'Weekly target deadline warning',
+  streak_protection: 'Evening streak reminder',
   daily_summary: 'Daily summary',
 } as const;
 
@@ -39,6 +43,8 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
   const game = useGame();
   const [s, setS] = React.useState(initial);
   const [busy, setBusy] = React.useState(false);
+  const [ghBusy, setGhBusy] = React.useState(false);
+  const [ghStatus, setGhStatus] = React.useState<string | null>(null);
   const [zones, setZones] = React.useState<string[]>([initial.timezone]);
 
   React.useEffect(() => {
@@ -66,6 +72,8 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
           username: s.username,
           timezone: s.timezone,
           soundEnabled: s.soundEnabled,
+          hapticsEnabled: s.hapticsEnabled,
+          githubUsername: s.githubUsername.trim(),
           difficulty: s.difficulty,
           focusStats: s.focusStats,
           notificationPrefs: s.prefs,
@@ -81,16 +89,37 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
     }
   }
 
-  const isLlm = s.dm && s.dm !== 'offline';
+  async function verifyGithub() {
+    const handle = s.githubUsername.trim();
+    if (!handle || ghBusy) return;
+    setGhBusy(true);
+    setGhStatus(null);
+    try {
+      const res = await api<{ verified: boolean; message: string }>('/api/verify/github', {
+        body: { username: handle },
+      });
+      setGhStatus(res.message);
+      game.toast({ tone: res.verified ? 'sage' : 'arcane', title: res.verified ? 'GitHub Verified' : 'No Commits Found', body: res.message });
+    } catch (err) {
+      setGhStatus((err as Error).message);
+      game.toast({ tone: 'ember', title: (err as Error).message });
+    } finally {
+      setGhBusy(false);
+    }
+  }
+
+  const ai = s.aiTelemetry;
+  const modeTone = ai.activeMode === 'live' ? 'sage' : ai.activeMode === 'fallback' ? 'ember' : 'muted';
+  const modeLabel = ai.activeMode === 'live' ? 'Live LLM' : ai.activeMode === 'fallback' ? 'Fallback (Degraded)' : 'Offline Tactician';
 
   return (
-    <form onSubmit={save} className="space-y-6">
-      {/* ── Profile ─────────────────────────────────────────────────── */}
-      <section className="card space-y-4 p-5 rounded-2xl">
-        <h2 className="font-display text-lg font-semibold text-parchment">Profile & Character</h2>
+    <form onSubmit={save} className="space-y-5">
+      {/* ── Profile ──────────────────────────────────────────────── */}
+      <section className="card space-y-4 p-5">
+        <h2 className="text-sm font-semibold text-[#FAFAFA]">Profile</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <Label htmlFor="cn">Character name</Label>
+            <Label htmlFor="cn">Display name</Label>
             <Input
               id="cn"
               value={s.characterName}
@@ -100,7 +129,7 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
             />
           </div>
           <div>
-            <Label htmlFor="un">Username (for friends & leaderboards)</Label>
+            <Label htmlFor="un">Handle</Label>
             <Input
               id="un"
               value={s.username}
@@ -118,66 +147,93 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
                 </option>
               ))}
             </Select>
-            <p className="mt-1 text-xs text-parchment-dim">
-              Your days (and streaks) roll over at midnight in this timezone.
-            </p>
+            <p className="mt-1 text-xs text-[#71717A]">Daily quest boards and streaks roll over at midnight in this timezone.</p>
           </div>
         </div>
       </section>
 
-      {/* ── AI Dungeon Master Config ─────────────────────────────────── */}
-      <section className="card space-y-4 p-5 rounded-2xl border-arcane/30">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Bot className="h-5 w-5 text-arcane-bright" />
-            <h2 className="font-display text-lg font-semibold text-parchment">AI Dungeon Master</h2>
+      {/* ── AI Status ────────────────────────────────────────────── */}
+      <section className="card space-y-3 p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Bot className="h-4 w-4 text-[#F97316]" aria-hidden />
+            <h2 className="text-sm font-semibold text-[#FAFAFA]">System Tactician AI</h2>
           </div>
-          <Badge tone={isLlm ? 'arcane' : 'muted'} className="text-xs">
-            {isLlm ? '⚡ Active AI' : 'Deterministic DM'}
+          <Badge tone={modeTone} className="num">
+            {modeLabel}
           </Badge>
         </div>
-
-        <div className="rounded-xl border border-hairline/60 bg-ink-soft/70 p-4 text-xs leading-relaxed text-parchment-muted space-y-2">
+        <div className="grid gap-1.5 text-xs text-[#A1A1AA] sm:grid-cols-2">
           <p>
-            <strong className="text-parchment">Current Engine:</strong>{' '}
-            <span className="num font-semibold text-gold-bright">{s.dm}</span>
+            Configured provider: <span className="num font-medium text-[#FAFAFA]">{ai.configuredProvider}</span>
           </p>
           <p>
-            Phoenix OS features a <strong>Hybrid AI Engine</strong>: it uses Google Gemini, OpenAI, or Anthropic LLMs
-            when an API key is present in <code className="text-gold-bright">.env.local</code> or Vercel Environment Variables.
-            If no key is configured or a network call times out, the built-in deterministic engine writes your quests and lore seamlessly with zero delay.
+            Last checked:{' '}
+            <span className="num text-[#FAFAFA]">
+              {ai.lastCheckedAt ? new Date(ai.lastCheckedAt).toLocaleTimeString() : 'No calls yet'}
+            </span>
           </p>
-          <div className="pt-2 border-t border-hairline/50 flex flex-wrap gap-2 text-[11px] text-parchment-dim">
-            <span>Supported providers:</span>
-            <span className="text-arcane-bright font-medium">Google Gemini (gemini-3.5-flash-lite)</span> ·
-            <span className="text-arcane-bright font-medium">OpenAI</span> ·
-            <span className="text-arcane-bright font-medium">Anthropic Claude</span> ·
-            <span className="text-arcane-bright font-medium">Ollama (Local)</span>
-          </div>
         </div>
+        {ai.activeMode === 'fallback' && ai.lastErrorMessage ? (
+          <div className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#F87171]">
+            <strong>Fallback triggered:</strong> {ai.lastErrorMessage}
+          </div>
+        ) : (
+          <p className="text-xs text-[#71717A]">
+            {ai.activeMode === 'live'
+              ? 'Live provider is configured and operating normally with deterministic safety fallback.'
+              : 'Running the deterministic System Tactician engine. Set GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY to enable live model calls.'}
+          </p>
+        )}
       </section>
 
-      {/* ── Gameplay & Mechanics ────────────────────────────────────── */}
-      <section className="card space-y-4 p-5 rounded-2xl">
-        <h2 className="font-display text-lg font-semibold text-parchment">Gameplay Rules</h2>
-        <div>
-          <Label htmlFor="df">Daily Quest Load & Difficulty</Label>
-          <Select
-            id="df"
-            value={s.difficulty}
-            onChange={(e) => setS({ ...s, difficulty: e.target.value as Difficulty })}
+      {/* ── GitHub Username & Verification ──────────────────────── */}
+      <section className="card space-y-3 p-5">
+        <div className="flex items-center gap-2">
+          <GitBranch className="h-4 w-4 text-[#FAFAFA]" aria-hidden />
+          <h2 className="text-sm font-semibold text-[#FAFAFA]">GitHub Username</h2>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Input
+            id="gh"
+            aria-label="GitHub username"
+            value={s.githubUsername}
+            onChange={(e) => setS({ ...s, githubUsername: e.target.value })}
+            placeholder="e.g. Chiru9030"
+            maxLength={39}
+            className="sm:max-w-xs"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="md"
+            loading={ghBusy}
+            disabled={!s.githubUsername.trim()}
+            onClick={verifyGithub}
           >
-            <option value="gentle">Gentle: ~4 quests a day (for busy schedules)</option>
-            <option value="normal">Adventurer: ~5-6 quests a day (balanced standard)</option>
-            <option value="hardcore">Hardcore: up to 8 quests a day (+15% XP bonus)</option>
+            <CheckCircle2 className="h-4 w-4 text-[#22C55E]" />
+            Verify Today&apos;s Commits
+          </Button>
+        </div>
+        {ghStatus && <p className="text-xs text-[#A1A1AA]">{ghStatus}</p>}
+      </section>
+
+      {/* ── Sensory & Gameplay ──────────────────────────────────── */}
+      <section className="card space-y-4 p-5">
+        <h2 className="text-sm font-semibold text-[#FAFAFA]">Preferences &amp; Sensory Controls</h2>
+
+        <div>
+          <Label htmlFor="df">Daily Quest Load</Label>
+          <Select id="df" value={s.difficulty} onChange={(e) => setS({ ...s, difficulty: e.target.value as Difficulty })}>
+            <option value="gentle">Gentle (~4 quests / day)</option>
+            <option value="normal">Standard (~5-6 quests / day)</option>
+            <option value="hardcore">Hardcore (up to 8 quests / day, +15% XP)</option>
           </Select>
         </div>
 
         <fieldset>
-          <legend className="mb-1.5 text-xs font-semibold text-parchment-muted">
-            Focus Stats (select up to 3 for the AI to emphasize in quests):
-          </legend>
-          <div className="flex flex-wrap gap-2">
+          <legend className="mb-1.5 text-xs font-medium text-[#A1A1AA]">Focus Stats (up to 3)</legend>
+          <div className="flex flex-wrap gap-1.5">
             {STAT_NAMES.map((st) => (
               <button
                 key={st}
@@ -185,10 +241,10 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
                 aria-pressed={s.focusStats.includes(st)}
                 onClick={() => toggleFocus(st)}
                 className={cn(
-                  'rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all',
+                  'rounded-md border px-3 py-1 text-xs font-medium transition-colors',
                   s.focusStats.includes(st)
-                    ? 'border-gold bg-gold/15 text-gold-bright'
-                    : 'border-hairline text-parchment-muted hover:border-gold-dim'
+                    ? 'border-[#F97316] bg-[#F97316]/15 text-[#F97316]'
+                    : 'border-[#222228] bg-[#18181C] text-[#A1A1AA] hover:border-[#2E2E36]',
                 )}
               >
                 {STAT_LABELS[st]}
@@ -197,30 +253,33 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
           </div>
         </fieldset>
 
-        <div className="flex items-center justify-between pt-2 border-t border-hairline/40">
+        <div className="flex items-center justify-between border-t border-[#222228] pt-3">
           <div>
-            <Label htmlFor="snd" className="mb-0 text-sm font-semibold text-parchment">
-              Web Audio Sound Effects
+            <Label htmlFor="snd" className="mb-0 text-sm text-[#FAFAFA]">
+              Sound effects
             </Label>
-            <p className="text-xs text-parchment-dim">Synthesized retro chimes for level-ups and quest completes</p>
+            <p className="text-xs text-[#71717A]">Subtle Web Audio feedback on actions (muted by default)</p>
           </div>
-          <Switch
-            id="snd"
-            checked={s.soundEnabled}
-            onCheckedChange={(v) => setS({ ...s, soundEnabled: v })}
-          />
+          <Switch id="snd" checked={s.soundEnabled} onCheckedChange={(v) => setS({ ...s, soundEnabled: v })} />
+        </div>
+
+        <div className="flex items-center justify-between border-t border-[#222228] pt-3">
+          <div>
+            <Label htmlFor="hap" className="mb-0 text-sm text-[#FAFAFA]">
+              Mobile haptics
+            </Label>
+            <p className="text-xs text-[#71717A]">Vibration feedback on quest completion (off by default)</p>
+          </div>
+          <Switch id="hap" checked={s.hapticsEnabled} onCheckedChange={(v) => setS({ ...s, hapticsEnabled: v })} />
         </div>
       </section>
 
-      {/* ── Notification Preferences ─────────────────────────────────── */}
-      <section className="card space-y-3 p-5 rounded-2xl">
-        <h2 className="font-display text-lg font-semibold text-parchment">Notifications</h2>
-        <p className="text-xs text-parchment-dim">
-          In-app notifications are always enabled. Push alerts require browser permission.
-        </p>
+      {/* ── Notifications ───────────────────────────────────────── */}
+      <section className="card space-y-3 p-5">
+        <h2 className="text-sm font-semibold text-[#FAFAFA]">Notifications</h2>
         {(Object.keys(PREF_LABELS) as (keyof typeof PREF_LABELS)[]).map((k) => (
-          <div key={k} className="flex items-center justify-between py-1">
-            <Label htmlFor={k} className="mb-0 text-sm text-parchment">
+          <div key={k} className="flex items-center justify-between py-0.5">
+            <Label htmlFor={k} className="mb-0 text-xs text-[#A1A1AA]">
               {PREF_LABELS[k]}
             </Label>
             <Switch
@@ -232,9 +291,8 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
         ))}
       </section>
 
-      {/* ── Save / Actions ──────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-3 pt-2">
-        <Button type="submit" variant="gold" size="lg" loading={busy}>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" variant="primary" size="lg" loading={busy}>
           Save changes
         </Button>
         <Button

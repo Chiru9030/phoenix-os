@@ -24,63 +24,12 @@ export interface CompletionResult {
 }
 const emptyAwards = (): AwardSummary => ({ achievements: [], chapters: [], items: [], titles: [], extra: null });
 
-export async function resolveBossDamage(
-  p: Player,
-  quest: { quest_type: QuestType; tags: string[] },
-  boss: BossRow,
-  xpEarned: number,
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ damage: number; engine: 'remote' | 'local' }> {
-  const fallbackDamage = damageForQuest(xpEarned, quest.quest_type);
-  const combatUrl = process.env.COMBAT_ENGINE_URL?.trim();
-  if (!combatUrl) return { damage: fallbackDamage, engine: 'local' };
-
-  try {
-    const endpoint = `${combatUrl.replace(/\/+$/, '')}/api/v1/combat/simulate`;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    const token = process.env.COMBAT_ENGINE_TOKEN?.trim();
-    if (token) headers['X-Combat-Token'] = token;
-
-    const res = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        characterName: p.character.name,
-        characterClass: p.character.character_class,
-        level: p.character.level,
-        currentStreak: p.streak.current_streak,
-        questType: quest.quest_type,
-        baseDamage: Math.max(1, fallbackDamage),
-        tags: quest.tags ?? [],
-        characterStats: p.stats,
-        bossName: boss.name,
-        bossCurrentHp: boss.current_hp,
-        bossMaxHp: boss.max_hp,
-        bossDifficulty: boss.difficulty,
-      }),
-      signal: AbortSignal.timeout(1500),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { damageDealt?: unknown };
-      const dmg = Number(data?.damageDealt);
-      if (Number.isFinite(dmg) && dmg >= 1) {
-        return { damage: Math.round(dmg), engine: 'remote' };
-      }
-    } else {
-      console.warn(`[combat-engine] remote call returned HTTP ${res.status}, falling back locally`);
-    }
-  } catch (err) {
-    console.warn('[combat-engine] remote call failed, falling back locally:', err instanceof Error ? err.message : String(err));
-  }
-  return { damage: fallbackDamage, engine: 'local' };
-}
-
 async function hitBosses(db: Db, p: Player, quest: QuestRow, xpEarned: number): Promise<{ hits: BossHit[]; extra: ProgressResult | null }> {
   const cid = p.character.id;
   const bosses = await must<BossRow[]>(db.from('boss_battles').select('*').eq('character_id', cid).eq('status', 'active'));
+  const damage = damageForQuest(xpEarned, quest.quest_type);
   const hits: BossHit[] = []; let rx = 0, rg = 0;
   for (const b of bosses) {
-    const { damage } = await resolveBossDamage(p, quest, b, xpEarned);
     const rows = await must<{ current_hp: number; max_hp: number; defeated_now: boolean }[]>(db.rpc('damage_boss', { p_boss: b.id, p_damage: damage }));
     const r = rows?.[0]; if (!r) continue;
     const hit: BossHit = { id: b.id, name: b.name, damage, currentHp: r.current_hp, maxHp: r.max_hp, defeated: r.defeated_now };

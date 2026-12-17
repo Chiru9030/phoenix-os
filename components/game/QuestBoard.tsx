@@ -1,148 +1,501 @@
 'use client';
 
 import * as React from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ChevronRight, ScrollText, Sparkles, CheckCircle2 } from 'lucide-react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { Bar } from '@/components/ui/primitives';
+import { Check, ChevronDown, ChevronRight, Loader2, Pause, Play, Plus, RotateCcw, Sparkles, X } from 'lucide-react';
 import { api, ApiError } from '@/lib/client/api';
-import { triggerHaptic } from '@/lib/audio/haptics';
 import type { CompletionResult } from '@/lib/server/quests';
+import { cn } from '@/lib/utils';
 import { QuestCard, type QuestLite } from './QuestCard';
 import { useGame } from './GameProvider';
 
+interface FocusTimerState {
+  questId: string;
+  questTitle: string;
+  totalDurationSec: number;
+  status: 'ready' | 'running' | 'paused';
+  startedAt: number | null;
+  remainingSec: number;
+  date: string;
+}
+
+const FOCUS_STORAGE_KEY = 'phoenix.focus_timer.v1';
+const FOCUS_PRESETS_MIN = [15, 25, 45] as const;
+
+function formatClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function liveRemaining(t: FocusTimerState): number {
+  if (t.status === 'running' && t.startedAt !== null) {
+    return Math.max(0, t.remainingSec - Math.floor((Date.now() - t.startedAt) / 1000));
+  }
+  return Math.max(0, t.remainingSec);
+}
+
 export function QuestBoard({
   quests,
+  today,
+  campaignName = 'Focused Productivity',
+  showInlineAdd = true,
+  showMomentumReset = false,
   limit,
-  showProgress = true,
 }: {
   quests: QuestLite[];
+  today?: string;
+  campaignName?: string;
+  showInlineAdd?: boolean;
+  showMomentumReset?: boolean;
   limit?: number;
-  showProgress?: boolean;
 }) {
   const router = useRouter();
   const game = useGame();
+  const dateKey = today ?? new Date().toISOString().slice(0, 10);
+  const verifiedStorageKey = `phoenix.verified_focus:${dateKey}`;
+
   const [busy, setBusy] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<Set<string>>(new Set());
+  const [showCompleted, setShowCompleted] = React.useState(false);
+
+  const [newTitle, setNewTitle] = React.useState('');
+  const [adding, setAdding] = React.useState(false);
+  const [suggesting, setSuggesting] = React.useState(false);
+
+  const [focus, setFocus] = React.useState<FocusTimerState | null>(null);
+  const [displaySec, setDisplaySec] = React.useState<number>(25 * 60);
+  const [verifiedFocus, setVerifiedFocus] = React.useState<Record<string, number>>({});
+  const autoCompleteGuard = React.useRef<string | null>(null);
 
   const isDone = (q: QuestLite) => q.status === 'completed' || done.has(q.id);
-  const pending = quests.filter((q) => !isDone(q));
+  const allPending = quests.filter((q) => !isDone(q));
+  const pending = limit ? allPending.slice(0, limit) : allPending;
   const finished = quests.filter(isDone);
-  const shown = limit ? pending.slice(0, limit) : pending;
 
-  async function complete(q: QuestLite) {
-    if (busy) return;
-    setBusy(q.id);
-    game.play('click');
+  // Mutually exclusive priority groups: Main Quest -> Side Quests -> Daily Habits
+  const mainQuests = pending.filter((q) => q.quest_type === 'main' || q.quest_type === 'boss_fight');
+  const sideQuests = pending.filter((q) => q.quest_type === 'side' && !q.habit_id);
+  const dailyHabits = pending.filter((q) => q.quest_type === 'daily_challenge' || (q.quest_type === 'side' && !!q.habit_id));
+
+  // Hydrate active focus timer + verified focus badges from localStorage
+  React.useEffect(() => {
     try {
-      const r = await api<CompletionResult>('/api/quests/complete', {
-        body: { questId: q.id },
-      });
-      setDone((s) => new Set(s).add(q.id));
-      triggerHaptic('success');
-      game.celebrate(r);
-      router.refresh();
-    } catch (e) {
-      game.play('error');
-      game.toast({ tone: 'ember', title: (e as Error).message });
-      if (e instanceof ApiError && (e.status === 409 || e.status === 410)) {
-        router.refresh();
+      const savedVerified = localStorage.getItem(verifiedStorageKey);
+      if (savedVerified) setVerifiedFocus(JSON.parse(savedVerified) as Record<string, number>);
+
+      const raw = localStorage.getItem(FOCUS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as FocusTimerState;
+      if (parsed.date !== dateKey) {
+        localStorage.removeItem(FOCUS_STORAGE_KEY);
+        return;
       }
+      const stillPending = quests.some((q) => q.id === parsed.questId && q.status === 'pending');
+      if (!stillPending) {
+        localStorage.removeItem(FOCUS_STORAGE_KEY);
+        return;
+      }
+      setFocus(parsed);
+      setDisplaySec(liveRemaining(parsed));
+    } catch {
+      // Ignore malformed storage state
+    }
+  }, [dateKey, verifiedStorageKey, quests]);
+
+  const persistFocus = React.useCallback((next: FocusTimerState | null) => {
+    setFocus(next);
+    if (next) setDisplaySec(liveRemaining(next));
+    try {
+      if (next) localStorage.setItem(FOCUS_STORAGE_KEY, JSON.stringify(next));
+      else localStorage.removeItem(FOCUS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const recordVerifiedMinutes = React.useCallback(
+    (questId: string, mins: number) => {
+      setVerifiedFocus((prev) => {
+        const next = { ...prev, [questId]: Math.max(1, mins) };
+        try {
+          localStorage.setItem(verifiedStorageKey, JSON.stringify(next));
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      });
+    },
+    [verifiedStorageKey],
+  );
+
+  const complete = React.useCallback(
+    async (qId: string, focusMinutes?: number) => {
+      if (busy) return;
+      setBusy(qId);
+      try {
+        const r = await api<CompletionResult>('/api/quests/complete', {
+          body: { questId: qId },
+        });
+        setDone((s) => new Set(s).add(qId));
+        if (focusMinutes !== undefined) {
+          recordVerifiedMinutes(qId, focusMinutes);
+        }
+        if (focus?.questId === qId) {
+          persistFocus(null);
+        }
+        game.celebrate(r);
+        router.refresh();
+      } catch (e) {
+        game.play('error');
+        game.haptic('error');
+        game.toast({ tone: 'ember', title: (e as Error).message });
+        if (e instanceof ApiError && (e.status === 409 || e.status === 410)) {
+          if (focus?.questId === qId) persistFocus(null);
+          router.refresh();
+        }
+      } finally {
+        setBusy(null);
+      }
+    },
+    [busy, focus?.questId, game, persistFocus, recordVerifiedMinutes, router],
+  );
+
+  const finishActiveFocus = React.useCallback(
+    (timer: FocusTimerState) => {
+      const rem = liveRemaining(timer);
+      const elapsedSec = Math.max(60, timer.totalDurationSec - rem);
+      const mins = rem === 0 ? Math.round(timer.totalDurationSec / 60) : Math.max(1, Math.round(elapsedSec / 60));
+      void complete(timer.questId, mins);
+    },
+    [complete],
+  );
+
+  // Wall-clock tick for active Focus session
+  React.useEffect(() => {
+    if (!focus || focus.status !== 'running') return;
+    const tick = () => {
+      const rem = liveRemaining(focus);
+      setDisplaySec(rem);
+      if (rem === 0 && autoCompleteGuard.current !== focus.questId) {
+        autoCompleteGuard.current = focus.questId;
+        finishActiveFocus(focus);
+      }
+    };
+    tick();
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+  }, [focus, finishActiveFocus]);
+
+  function openFocusBar(q: QuestLite, minutes = 25, autoStart = false) {
+    autoCompleteGuard.current = null;
+    const sec = minutes * 60;
+    persistFocus({
+      questId: q.id,
+      questTitle: q.title,
+      totalDurationSec: sec,
+      status: autoStart ? 'running' : 'ready',
+      startedAt: autoStart ? Date.now() : null,
+      remainingSec: sec,
+      date: dateKey,
+    });
+  }
+
+  function startOrResumeFocus() {
+    if (!focus) return;
+    persistFocus({
+      ...focus,
+      status: 'running',
+      startedAt: Date.now(),
+    });
+  }
+
+  function pauseFocus() {
+    if (!focus || focus.status !== 'running') return;
+    const rem = liveRemaining(focus);
+    persistFocus({
+      ...focus,
+      status: 'paused',
+      startedAt: null,
+      remainingSec: rem,
+    });
+  }
+
+  function setDurationPreset(mins: number) {
+    if (!focus || focus.status !== 'ready') return;
+    const sec = mins * 60;
+    persistFocus({
+      ...focus,
+      totalDurationSec: sec,
+      remainingSec: sec,
+    });
+  }
+
+  async function handleQuickAdd(e: React.FormEvent) {
+    e.preventDefault();
+    const title = newTitle.trim();
+    if (!title || adding || suggesting) return;
+    setAdding(true);
+    try {
+      await api('/api/quests', { body: { title, type: 'side' } });
+      setNewTitle('');
+      game.play('click');
+      game.toast({ tone: 'sage', title: 'Quest added' });
+      router.refresh();
+    } catch (err) {
+      game.play('error');
+      game.toast({ tone: 'ember', title: (err as Error).message });
     } finally {
-      setBusy(null);
+      setAdding(false);
     }
   }
 
-  if (!quests.length) {
-    return (
-      <div className="rounded-2xl border border-dashed border-hairline/80 bg-surface/40 p-8 text-center backdrop-blur-sm">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-gold/30 bg-gold/10 text-gold-bright">
-          <ScrollText className="h-6 w-6" />
-        </div>
-        <h3 className="mt-3 font-display text-lg font-semibold text-parchment">
-          Your Quest Board is Ready
-        </h3>
-        <p className="mx-auto mt-1 max-w-md text-sm text-parchment-muted">
-          Add your real-life tasks above with <span className="text-gold-bright">+ Add</span> or click{' '}
-          <span className="text-arcane-bright">✨ AI Generate</span> to let the Dungeon Master craft 3 tailored quests.
-        </p>
-      </div>
-    );
+  async function handleAutoSuggest() {
+    if (adding || suggesting) return;
+    setSuggesting(true);
+    const prompt = newTitle.trim() || campaignName;
+    try {
+      const res = await api<{ ok: boolean; message?: string }>('/api/quests/ai-generate', {
+        body: { prompt },
+      });
+      if (newTitle.trim()) setNewTitle('');
+      game.play('click');
+      game.toast({ tone: 'sage', title: 'Quests suggested', body: res.message });
+      router.refresh();
+    } catch (err) {
+      game.play('error');
+      game.toast({ tone: 'ember', title: (err as Error).message });
+    } finally {
+      setSuggesting(false);
+    }
   }
+
+  // Shortest pending quest for 1-click Momentum Reset
+  const shortestPending = allPending.length
+    ? [...allPending].sort((a, b) => a.xp_reward - b.xp_reward)[0]
+    : null;
+
+  const groups = [
+    { label: 'Main Quest', items: mainQuests },
+    { label: 'Side Quests', items: sideQuests },
+    { label: 'Daily Habits', items: dailyHabits },
+  ].filter((g) => g.items.length > 0);
 
   return (
     <div className="space-y-4">
-      {showProgress && quests.length > 0 && (
-        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4 rounded-xl border border-hairline/50 bg-surface/50 px-4 py-2.5">
-          <div className="flex items-center gap-2 text-xs font-medium text-parchment-muted">
-            <CheckCircle2 className="h-4 w-4 text-sage-bright" />
-            <span>Progress:</span>
-          </div>
-          <Bar
-            value={finished.length}
-            max={quests.length}
-            tone="sage"
-            className="flex-1"
-            label="Quests completed today"
-          />
-          <span className="num whitespace-nowrap text-xs font-semibold text-parchment">
-            {finished.length} of {quests.length} completed
-            {quests.length >= 3 && finished.length < quests.length && (
-              <span className="text-gold-bright ml-1">· +50 XP bonus on clear</span>
-            )}
-          </span>
-        </div>
-      )}
-
-      <AnimatePresence initial={false}>
-        {shown.map((q) => (
-          <motion.div
-            key={q.id}
-            layout
-            exit={{ opacity: 0, scale: 0.96, height: 0 }}
-            transition={{ duration: 0.25 }}
-          >
-            <QuestCard
-              quest={q}
-              done={false}
-              busy={busy === q.id}
-              onComplete={() => complete(q)}
-            />
-          </motion.div>
-        ))}
-      </AnimatePresence>
-
-      {limit && pending.length > limit && (
-        <Link
-          href="/quests"
-          className="flex items-center justify-center gap-1.5 rounded-xl border border-hairline bg-surface/60 py-2.5 text-xs font-semibold text-gold-bright hover:border-gold hover:bg-gold/5 transition-all"
+      {/* ── Sticky Active Focus Bar ─────────────────────────────────── */}
+      {focus && (
+        <div
+          role="region"
+          aria-label="Active focus session"
+          className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F97316]/60 bg-[#111114]/95 px-3.5 py-2.5 backdrop-blur-md"
         >
-          View {pending.length - limit} more quests on the Quest Board
-          <ChevronRight className="h-4 w-4" />
-        </Link>
-      )}
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span
+              className={cn(
+                'h-2 w-2 shrink-0 rounded-full bg-[#F97316]',
+                focus.status === 'running' && 'animate-pulse',
+              )}
+              aria-hidden
+            />
+            <span className="truncate text-sm font-medium text-[#FAFAFA]">{focus.questTitle}</span>
+            <span className="num ml-auto shrink-0 text-sm font-semibold text-[#F97316] sm:ml-2">
+              {formatClock(displaySec)}
+            </span>
+          </div>
 
-      {pending.length === 0 && (
-        <div className="rounded-2xl border border-gold/40 bg-gradient-to-r from-gold/10 via-surface to-gold/10 px-6 py-8 text-center shadow-sm">
-          <Sparkles className="mx-auto h-8 w-8 text-gold-bright animate-bounce" />
-          <p className="mt-2 font-display text-xl font-bold text-gold-bright">
-            Quest Board Cleared!
-          </p>
-          <p className="mx-auto mt-1 max-w-md text-sm text-parchment-muted">
-            Outstanding discipline, adventurer. Every quest for today is complete. You earned your rest.
-            Add another task above if you want to keep pushing.
-          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {focus.status === 'ready' && (
+              <div className="mr-1 flex items-center rounded-md border border-[#222228] bg-[#18181C] p-0.5">
+                {FOCUS_PRESETS_MIN.map((m) => {
+                  const active = focus.totalDurationSec === m * 60;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setDurationPreset(m)}
+                      className={cn(
+                        'num rounded px-2 py-0.5 text-[11px] font-medium transition-colors',
+                        active ? 'bg-[#F97316] text-zinc-950' : 'text-[#A1A1AA] hover:text-[#FAFAFA]',
+                      )}
+                    >
+                      {m}m
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {focus.status === 'running' ? (
+              <button
+                type="button"
+                onClick={pauseFocus}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[#222228] bg-[#18181C] px-2.5 text-xs font-medium text-[#FAFAFA] hover:border-[#2E2E36]"
+              >
+                <Pause className="h-3 w-3" aria-hidden />
+                <span>Pause</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={startOrResumeFocus}
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-[#F97316] px-2.5 text-xs font-semibold text-zinc-950 hover:bg-[#FB923C]"
+              >
+                <Play className="h-3 w-3 fill-current" aria-hidden />
+                <span>{focus.status === 'paused' ? 'Resume' : 'Start'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => finishActiveFocus(focus)}
+              disabled={busy === focus.questId}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-[#22C55E]/40 bg-[#22C55E]/15 px-2.5 text-xs font-semibold text-[#22C55E] hover:bg-[#22C55E]/25 disabled:opacity-50"
+            >
+              <Check className="h-3 w-3" aria-hidden />
+              <span>Finish &amp; Claim XP</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => persistFocus(null)}
+              aria-label="Cancel focus session"
+              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[#71717A] hover:bg-[#18181C] hover:text-[#FAFAFA]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden />
+              <span className="hidden sm:inline">Cancel</span>
+            </button>
+          </div>
         </div>
       )}
 
-      {!limit && finished.length > 0 && (
-        <section aria-label="Completed quests" className="space-y-3 pt-3">
-          <p className="label-caps text-xs text-parchment-dim">Completed Today ({finished.length})</p>
-          {finished.map((q) => (
-            <QuestCard key={q.id} quest={q} done busy={false} onComplete={() => {}} />
+      {/* ── Zero-Punishment Comeback Banner (Momentum Reset) ────────── */}
+      {showMomentumReset && shortestPending && !focus && (
+        <div
+          role="region"
+          aria-label="Momentum reset"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#2E2E36] bg-[#18181C] px-4 py-3"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-[#F97316]" aria-hidden />
+            <div>
+              <p className="text-xs font-semibold text-[#FAFAFA]">Momentum Reset</p>
+              <p className="mt-0.5 text-xs text-[#A1A1AA]">
+                Yesterday slipped. Finish 1 quest today to restart your streak—start with a 15-minute focus block.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => openFocusBar(shortestPending, 15, true)}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#F97316] px-3 text-xs font-semibold text-zinc-950 transition-colors hover:bg-[#FB923C]"
+          >
+            <Play className="h-3 w-3 fill-current" aria-hidden />
+            <span>Start 15m Focus</span>
+          </button>
+        </div>
+      )}
+
+      {/* ── Inline Add Input ────────────────────────────────────────── */}
+      {showInlineAdd && (
+        <form
+          onSubmit={handleQuickAdd}
+          className="flex items-center gap-2 rounded-lg border border-[#222228] bg-[#18181C] px-3 py-1.5 transition-colors focus-within:border-[#F97316]"
+        >
+          <Plus className="h-4 w-4 shrink-0 text-[#71717A]" aria-hidden />
+          <input
+            type="text"
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            maxLength={160}
+            disabled={adding || suggesting}
+            placeholder="Add a quest for today... (Enter to save)"
+            className="h-7 flex-1 bg-transparent text-sm text-[#FAFAFA] placeholder:text-[#71717A] focus:outline-none"
+          />
+          {newTitle.trim() && (
+            <button
+              type="submit"
+              disabled={adding || suggesting}
+              className="rounded-md bg-[#F97316] px-2.5 py-1 text-xs font-semibold text-zinc-950 transition-colors hover:bg-[#FB923C] disabled:opacity-50"
+            >
+              {adding ? 'Adding...' : 'Add'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleAutoSuggest}
+            disabled={adding || suggesting}
+            title="Auto-suggest quests"
+            aria-label="Auto-suggest quests"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#222228] bg-[#111114] text-[#A1A1AA] transition-colors hover:border-[#F97316] hover:text-[#F97316] disabled:opacity-50"
+          >
+            {suggesting ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F97316]" /> : <Sparkles className="h-3.5 w-3.5" />}
+          </button>
+        </form>
+      )}
+
+      {/* ── Grouped Priority Quest List ─────────────────────────────── */}
+      {groups.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[#222228] bg-[#111114]/60 px-6 py-8 text-center">
+          <p className="text-sm font-medium text-[#FAFAFA]">
+            {quests.length === 0 ? 'No quests on today\'s board yet.' : 'All pending quests completed.'}
+          </p>
+          <p className="mt-1 text-xs text-[#71717A]">
+            Type a task above and press Enter, or click the sparkle icon to auto-suggest.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {groups.map((g) => (
+            <section key={g.label} aria-label={g.label} className="space-y-1.5">
+              <div className="flex items-center justify-between px-0.5">
+                <h2 className="label-caps">{g.label}</h2>
+                <span className="num text-[11px] text-[#71717A]">{g.items.length}</span>
+              </div>
+              <div className="space-y-1.5">
+                {g.items.map((q) => (
+                  <QuestCard
+                    key={q.id}
+                    quest={q}
+                    done={false}
+                    busy={busy === q.id}
+                    isFocused={focus?.questId === q.id}
+                    onComplete={() => void complete(q.id)}
+                    onFocus={() => openFocusBar(q, 25, false)}
+                  />
+                ))}
+              </div>
+            </section>
           ))}
-        </section>
+        </div>
+      )}
+
+      {finished.length > 0 && (
+        <div className="border-t border-[#222228] pt-3">
+          <button
+            type="button"
+            onClick={() => setShowCompleted((v) => !v)}
+            className="flex items-center gap-1.5 text-xs font-medium text-[#71717A] transition-colors hover:text-[#A1A1AA]"
+          >
+            {showCompleted ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            <span>Completed ({finished.length})</span>
+          </button>
+          {showCompleted && (
+            <div className="mt-2 space-y-1.5">
+              {finished.map((q) => (
+                <QuestCard
+                  key={q.id}
+                  quest={q}
+                  done
+                  busy={false}
+                  verifiedMinutes={verifiedFocus[q.id] ?? null}
+                  onComplete={() => {}}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

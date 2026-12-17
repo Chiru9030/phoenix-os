@@ -15,4 +15,4 @@ export async function notify(db: Db, userId: string, n: NotifyInput): Promise<vo
     });
   } catch { /* push is best-effort */ } finally { clearTimeout(t); }
 }
-export const prefAllows = (prefs: Record<string, boolean> | undefined, key: string) => (prefs ? prefs[key] !== false : true);
+export const prefAllows = (prefs: Record<string, unknown> | undefined, key: string) => (prefs ? prefs[key] !== false : true);
