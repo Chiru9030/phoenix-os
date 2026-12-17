@@ -12,6 +12,22 @@ export interface AiTelemetry {
   lastCheckedAt: string | null;
 }
 
+export interface AiPingResult {
+  ok: boolean;
+  configuredProvider: string;
+  activeMode: AiActiveMode;
+  model: string | null;
+  lastErrorMessage: string | null;
+  lastCheckedAt: string | null;
+  latencyMs: number;
+  telemetry: AiTelemetry;
+}
+
+function sanitizeTelemetryError(e: unknown): string {
+  const rawMsg = (e instanceof Error ? e.message : String(e)).slice(0, 160);
+  return rawMsg.replace(/(sk-[a-zA-Z0-9_-]+|AIza[0-9A-Za-z_-]+)/g, '[REDACTED]');
+}
+
 /**
  * "Hybrid, auto-upgrades": tries the configured LLM provider first, records execution
  * telemetry (live / fallback / offline) so errors never fail silently, and falls back
@@ -38,6 +54,61 @@ export class HybridDungeonMaster implements DungeonMaster {
   get telemetry(): AiTelemetry { return { ...this._telemetry }; }
   secretQuest(ctx: QuestContext): QuestDraft { return this.offline.secretQuest(ctx); }
 
+  async ping(): Promise<AiPingResult> {
+    if (!this.primary) {
+      return {
+        ok: false,
+        configuredProvider: this._telemetry.configuredProvider,
+        activeMode: 'offline',
+        model: null,
+        lastErrorMessage: this._telemetry.lastErrorMessage,
+        lastCheckedAt: this._telemetry.lastCheckedAt,
+        latencyMs: 0,
+        telemetry: this.telemetry,
+      };
+    }
+
+    const start = Date.now();
+    try {
+      await this.primary.ping();
+      this._telemetry = {
+        ...this._telemetry,
+        activeMode: 'live',
+        lastErrorMessage: null,
+        lastCheckedAt: new Date().toISOString(),
+      };
+      return {
+        ok: true,
+        configuredProvider: this._telemetry.configuredProvider,
+        activeMode: this._telemetry.activeMode,
+        model: this.primary.model,
+        lastErrorMessage: null,
+        lastCheckedAt: this._telemetry.lastCheckedAt,
+        latencyMs: Date.now() - start,
+        telemetry: this.telemetry,
+      };
+    } catch (e) {
+      const msg = sanitizeTelemetryError(e);
+      this._telemetry = {
+        ...this._telemetry,
+        activeMode: 'fallback',
+        lastErrorMessage: msg,
+        lastCheckedAt: new Date().toISOString(),
+      };
+      this.warn(`[system-tactician] ping via ${this.primary.name} failed, using offline engine: ${msg}`);
+      return {
+        ok: false,
+        configuredProvider: this._telemetry.configuredProvider,
+        activeMode: this._telemetry.activeMode,
+        model: this.primary.model,
+        lastErrorMessage: msg,
+        lastCheckedAt: this._telemetry.lastCheckedAt,
+        latencyMs: Date.now() - start,
+        telemetry: this.telemetry,
+      };
+    }
+  }
+
   private async attempt<T>(label: string, llm: (p: LlmDungeonMaster) => Promise<DMResult<T>>, off: () => Promise<DMResult<T>>): Promise<DMResult<T>> {
     if (this.primary) {
       try {
@@ -50,8 +121,7 @@ export class HybridDungeonMaster implements DungeonMaster {
         };
         return res;
       } catch (e) {
-        const rawMsg = (e as Error).message.slice(0, 160);
-        const msg = rawMsg.replace(/(sk-[a-zA-Z0-9_-]+|AIza[0-9A-Za-z_-]+)/g, '[REDACTED]');
+        const msg = sanitizeTelemetryError(e);
         this._telemetry = {
           ...this._telemetry,
           activeMode: 'fallback',

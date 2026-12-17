@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Check, ChevronDown, ChevronRight, Loader2, Pause, Play, Plus, RotateCcw, Sparkles, X } from 'lucide-react';
 import { api, ApiError } from '@/lib/client/api';
 import type { CompletionResult } from '@/lib/server/quests';
+import { isVerifiedFocusSession } from '@/lib/game/focus';
 import { cn } from '@/lib/utils';
 import { QuestCard, type QuestLite } from './QuestCard';
 import { useGame } from './GameProvider';
@@ -131,7 +132,7 @@ export function QuestBoard({
   );
 
   const complete = React.useCallback(
-    async (qId: string, focusMinutes?: number) => {
+    async (qId: string, opts?: { focusMinutes?: number; shortFocusNote?: boolean }) => {
       if (busy) return;
       setBusy(qId);
       try {
@@ -139,13 +140,19 @@ export function QuestBoard({
           body: { questId: qId },
         });
         setDone((s) => new Set(s).add(qId));
-        if (focusMinutes !== undefined) {
-          recordVerifiedMinutes(qId, focusMinutes);
+        if (opts?.focusMinutes !== undefined) {
+          recordVerifiedMinutes(qId, opts.focusMinutes);
         }
         if (focus?.questId === qId) {
           persistFocus(null);
         }
         game.celebrate(r);
+        if (opts?.shortFocusNote) {
+          game.toast({
+            tone: 'arcane',
+            title: 'Quest completed (focus under 5m — logged as standard completion)',
+          });
+        }
         router.refresh();
       } catch (e) {
         game.play('error');
@@ -165,9 +172,16 @@ export function QuestBoard({
   const finishActiveFocus = React.useCallback(
     (timer: FocusTimerState) => {
       const rem = liveRemaining(timer);
-      const elapsedSec = Math.max(60, timer.totalDurationSec - rem);
-      const mins = rem === 0 ? Math.round(timer.totalDurationSec / 60) : Math.max(1, Math.round(elapsedSec / 60));
-      void complete(timer.questId, mins);
+      const actualElapsedSec = Math.max(0, timer.totalDurationSec - rem);
+      const reachedZero = rem === 0;
+      if (isVerifiedFocusSession(actualElapsedSec, reachedZero)) {
+        const mins = reachedZero
+          ? Math.round(timer.totalDurationSec / 60)
+          : Math.max(5, Math.round(actualElapsedSec / 60));
+        void complete(timer.questId, { focusMinutes: mins });
+      } else {
+        void complete(timer.questId, { shortFocusNote: true });
+      }
     },
     [complete],
   );

@@ -174,9 +174,21 @@ export function reconcileQuests(llm: LlmQuest[], baseline: QuestDraft[]): QuestD
 // ───────────────────────── LLM-backed Dungeon Master ─────────────────────────
 export class LlmDungeonMaster implements DungeonMaster {
   readonly name: string;
+  readonly model: string;
   private readonly offline = new OfflineDungeonMaster();
-  constructor(private readonly t: LlmTransport) { this.name = `llm:${t.provider}`; }
+  constructor(private readonly t: LlmTransport) {
+    this.name = `llm:${t.provider}`;
+    this.model = t.model;
+  }
   private ok<T>(value: T): DMResult<T> { return { value, source: 'ai', provider: `${this.t.provider}:${this.t.model}` }; }
+
+  async ping(): Promise<string> {
+    return this.t.text({
+      system: 'Reply in 5 words or fewer confirming readiness.',
+      user: 'System check.',
+      maxTokens: 24,
+    });
+  }
 
   async generateDailyQuests(ctx: QuestContext) {
     const baseline = this.offline.buildQuests(ctx);

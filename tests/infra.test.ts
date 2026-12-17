@@ -4,11 +4,13 @@ import { EMPTY_STATS } from '@/lib/types';
 import { ALL_TAGS } from '@/lib/game/rewards';
 import { damageForQuest } from '@/lib/game/bosses';
 import { computePillars } from '@/lib/game/pillars';
+import { MIN_VERIFIED_FOCUS_SEC, isVerifiedFocusSession } from '@/lib/game/focus';
 import { getDungeonMaster, HybridDungeonMaster } from '@/lib/ai/hybrid';
 import { LlmError, type LlmTransport } from '@/lib/ai/llm';
 import { OfflineDungeonMaster } from '@/lib/ai/offline';
 import { cronAuthorized } from '@/lib/server/cron';
 import { logEvent } from '@/lib/server/logger';
+import { OnboardSchema, defaultClassForCampaign } from '@/lib/server/player';
 import { checkRateLimit, resetMemoryRateLimitStore } from '@/lib/server/rate-limit';
 
 const savedEnv = { ...process.env };
@@ -273,4 +275,81 @@ test('HybridDungeonMaster tracks live / fallback / offline execution telemetry a
   assert.equal(liveRes.source, 'ai');
   assert.equal(dm.telemetry.activeMode, 'live');
   assert.equal(dm.telemetry.lastErrorMessage, null);
+});
+
+test('isVerifiedFocusSession enforces 5-minute threshold unless countdown reached zero', () => {
+  assert.equal(MIN_VERIFIED_FOCUS_SEC, 300);
+  assert.equal(isVerifiedFocusSession(0, false), false);
+  assert.equal(isVerifiedFocusSession(299, false), false);
+  assert.equal(isVerifiedFocusSession(300, false), true);
+  assert.equal(isVerifiedFocusSession(900, false), true);
+  assert.equal(isVerifiedFocusSession(0, true), true);
+  assert.equal(isVerifiedFocusSession(Number.NaN, false), false);
+});
+
+test('HybridDungeonMaster.ping reports live, fallback, and offline diagnostics cleanly', async () => {
+  const off = new HybridDungeonMaster(null);
+  const offPing = await off.ping();
+  assert.equal(offPing.ok, false);
+  assert.equal(offPing.activeMode, 'offline');
+  assert.equal(offPing.model, null);
+  assert.equal(offPing.latencyMs, 0);
+
+  let failPing = true;
+  const pingTransport: LlmTransport = {
+    provider: 'gemini',
+    model: 'gemini-3.5-flash-lite',
+    json: async () => ({}),
+    text: async () => {
+      if (failPing) throw new LlmError('HTTP 401: bad key AIzaSecretToken123', 401);
+      return 'System online.';
+    },
+  };
+  const dm = new HybridDungeonMaster(pingTransport, () => {});
+  const errPing = await dm.ping();
+  assert.equal(errPing.ok, false);
+  assert.equal(errPing.activeMode, 'fallback');
+  assert.equal(errPing.model, 'gemini-3.5-flash-lite');
+  assert.ok(errPing.lastErrorMessage?.includes('[REDACTED]'), errPing.lastErrorMessage ?? '');
+  assert.ok(errPing.latencyMs >= 0);
+
+  failPing = false;
+  const okPing = await dm.ping();
+  assert.equal(okPing.ok, true);
+  assert.equal(okPing.activeMode, 'live');
+  assert.equal(okPing.lastErrorMessage, null);
+  assert.equal(okPing.model, 'gemini-3.5-flash-lite');
+});
+
+test('OnboardSchema supports streamlined 2-step payloads while keeping legacy compatibility', () => {
+  const parsed = OnboardSchema.parse({
+    name: 'Alex',
+    campaignSlug: 'placement',
+    githubUsername: 'octocat',
+    firstGoal: 'Solve 15 DSA problems & ship portfolio update',
+    difficulty: 'gentle',
+  });
+  assert.equal(parsed.characterClass, undefined);
+  assert.equal(defaultClassForCampaign('placement'), 'Artificer');
+  assert.equal(defaultClassForCampaign('fitness'), 'Warrior');
+  assert.equal(defaultClassForCampaign('exam'), 'Scholar');
+  assert.equal(defaultClassForCampaign('general'), 'Adventurer');
+
+  const legacy = OnboardSchema.parse({
+    name: 'Aria',
+    characterClass: 'Artificer',
+    campaignSlug: 'placement',
+    focusStats: ['coding_skill'],
+    difficulty: 'normal',
+    timezone: 'Asia/Kolkata',
+  });
+  assert.equal(legacy.characterClass, 'Artificer');
+
+  assert.throws(() =>
+    OnboardSchema.parse({
+      name: 'Alex',
+      campaignSlug: 'placement',
+      githubUsername: 'invalid handle!',
+    }),
+  );
 });

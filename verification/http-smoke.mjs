@@ -16,14 +16,14 @@ const html = async (p) => { const r = await req(p); const h = await r.text(); re
 console.log('public & gatekeeping');
 await t('health endpoint reports configuration', async () => { const j = await (await req('/api/health', { auth: false })).json(); assert.equal(j.ok, true); assert.equal(j.supabase, true); assert.equal(j.dungeonMaster, 'offline'); });
 await t('security headers are set', async () => { const r = await req('/', { auth: false }); assert.equal(r.headers.get('x-frame-options'), 'DENY'); assert.equal(r.headers.get('x-content-type-options'), 'nosniff'); assert.match(r.headers.get('referrer-policy') ?? '', /strict-origin/); });
-await t('landing page renders for visitors', async () => { const r = await html('/'); assert.equal(r.status, 200); assert.match(r.h, /Your life is the game/); });
+await t('landing page renders for visitors', async () => { const r = await html('/'); assert.equal(r.status, 200); assert.match(r.h, /Stop checking hollow boxes/); });
 await t('login/signup/setup render', async () => { for (const p of ['/login', '/signup', '/setup']) assert.equal((await (await req(p, { auth: false })).text()).length > 1000, true); });
 await t('private page redirects visitors to /login?next=', async () => { const r = await req('/dashboard', { auth: false }); assert.equal(r.status, 307); assert.match(r.headers.get('location'), /\/login\?next=%2Fdashboard/); });
 await t('private API answers 401 JSON to visitors', async () => { const r = await req('/api/day', { auth: false }); assert.equal(r.status, 401); assert.equal((await r.json()).error, 'Unauthorized'); });
 await t('cron endpoints refuse requests without the secret', async () => { assert.equal((await req('/api/cron/morning', { auth: false })).status, 401); assert.equal((await req('/api/cron/morning', { auth: false, headers: { authorization: 'Bearer wrong' } })).status, 401); });
 await t('signed-in user without a character is sent to /onboarding', async () => { const r = await req('/dashboard'); assert.equal(r.status, 307); assert.match(r.headers.get('location'), /\/onboarding/); });
 await t('API refuses play before character creation (409)', async () => assert.equal((await req('/api/day')).status, 409));
-await t('onboarding page renders the wizard', async () => { const r = await html('/onboarding'); assert.equal(r.status, 200); assert.match(r.h, /Set up your profile/); });
+await t('onboarding page renders the wizard', async () => { const r = await html('/onboarding'); assert.equal(r.status, 200); assert.match(r.h, /Pick Your Track/i); });
 await t('character creation validates input (400)', async () => assert.equal((await req('/api/onboarding', { method: 'POST', body: { name: 'A', characterClass: 'Warrior', campaignSlug: 'general' } })).status, 400));
 await t('cross-site POST is blocked (403 CSRF)', async () => assert.equal((await req('/api/onboarding', { method: 'POST', headers: { origin: 'https://evil.example' }, body: { name: 'Aria', characterClass: 'Artificer', campaignSlug: 'placement' } })).status, 403));
 await t('character is created', async () => { const r = await req('/api/onboarding', { method: 'POST', body: { name: 'Aria', characterClass: 'Artificer', campaignSlug: 'placement', focusStats: ['coding_skill'], difficulty: 'normal', timezone: 'Asia/Kolkata' } }); assert.equal(r.status, 200, await r.clone().text()); });

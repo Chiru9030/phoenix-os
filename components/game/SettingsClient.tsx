@@ -9,7 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/client/api';
 import { STAT_LABELS, STAT_NAMES, type Difficulty, type StatName } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import type { AiTelemetry } from '@/lib/ai/hybrid';
+import type { AiPingResult, AiTelemetry } from '@/lib/ai/hybrid';
 import { useGame } from './GameProvider';
 
 export interface SettingsData {
@@ -45,6 +45,8 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
   const [busy, setBusy] = React.useState(false);
   const [ghBusy, setGhBusy] = React.useState(false);
   const [ghStatus, setGhStatus] = React.useState<string | null>(null);
+  const [aiBusy, setAiBusy] = React.useState(false);
+  const [aiPing, setAiPing] = React.useState<AiPingResult | null>(null);
   const [zones, setZones] = React.useState<string[]>([initial.timezone]);
 
   React.useEffect(() => {
@@ -108,6 +110,25 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
     }
   }
 
+  async function testAi() {
+    if (aiBusy) return;
+    setAiBusy(true);
+    try {
+      const res = await api<AiPingResult>('/api/settings/test-ai', { method: 'POST', body: {} });
+      setAiPing(res);
+      setS((x) => ({ ...x, aiTelemetry: res.telemetry }));
+      game.toast({
+        tone: res.ok ? 'sage' : res.activeMode === 'offline' ? 'arcane' : 'ember',
+        title: res.ok ? `AI Live (${res.latencyMs}ms)` : res.activeMode === 'offline' ? 'Offline Engine Active' : 'AI Connection Failed',
+        body: res.lastErrorMessage ?? (res.model ? `Verified ${res.model}` : 'No external API key set.'),
+      });
+    } catch (err) {
+      game.toast({ tone: 'ember', title: (err as Error).message });
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
   const ai = s.aiTelemetry;
   const modeTone = ai.activeMode === 'live' ? 'sage' : ai.activeMode === 'fallback' ? 'ember' : 'muted';
   const modeLabel = ai.activeMode === 'live' ? 'Live LLM' : ai.activeMode === 'fallback' ? 'Fallback (Degraded)' : 'Offline Tactician';
@@ -154,14 +175,19 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
 
       {/* ── AI Status ────────────────────────────────────────────── */}
       <section className="card space-y-3 p-5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-[#F97316]" aria-hidden />
             <h2 className="text-sm font-semibold text-[#FAFAFA]">System Tactician AI</h2>
           </div>
-          <Badge tone={modeTone} className="num">
-            {modeLabel}
-          </Badge>
+          <div className="flex items-center gap-2">
+            <Badge tone={modeTone} className="num">
+              {modeLabel}
+            </Badge>
+            <Button type="button" variant="outline" size="sm" onClick={testAi} disabled={aiBusy}>
+              {aiBusy ? 'Testing...' : 'Test AI Connection'}
+            </Button>
+          </div>
         </div>
         <div className="grid gap-1.5 text-xs text-[#A1A1AA] sm:grid-cols-2">
           <p>
@@ -173,6 +199,16 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
               {ai.lastCheckedAt ? new Date(ai.lastCheckedAt).toLocaleTimeString() : 'No calls yet'}
             </span>
           </p>
+          {aiPing && (
+            <>
+              <p>
+                Model: <span className="num font-medium text-[#FAFAFA]">{aiPing.model ?? 'offline'}</span>
+              </p>
+              <p>
+                Latency: <span className="num font-medium text-[#FAFAFA]">{aiPing.latencyMs}ms</span>
+              </p>
+            </>
+          )}
         </div>
         {ai.activeMode === 'fallback' && ai.lastErrorMessage ? (
           <div className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#F87171]">
