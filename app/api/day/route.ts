@@ -1,7 +1,8 @@
 import { api } from '@/lib/server/api';
+import { formatDayBootstrap } from '@/lib/server/bootstrap';
 import { ensureDailyState } from '@/lib/server/daily';
-import { playerView } from '@/lib/server/view';
-export const GET = api(async ({ db, p, dm }) => {
-  const day = await ensureDailyState(db, p, dm);
-  return { player: playerView(p, day.today), ...day };
+
+export const GET = api(async ({ db, p, dm, timeDb }) => {
+  const day = await timeDb(() => ensureDailyState(db, p, dm));
+  return formatDayBootstrap(p, day);
 });

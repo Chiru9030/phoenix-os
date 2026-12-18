@@ -8,6 +8,7 @@ import { dungeonMaster } from './dm';
 import { ensureProfile, loadPlayer, type Player } from './player';
 import { ensureDailyState, type DayState } from './daily';
 import { playerView } from './view';
+import { must } from './util';
 
 export const currentUser = cache(async () => {
   const supabase = await createClient();
@@ -23,15 +24,37 @@ export async function requireUserPage() {
 }
 /** Signed in AND has a character; otherwise sends the visitor to the right place. */
 export const requirePlayerPage = cache(async (): Promise<Player> => {
-  const user = await requireUserPage();
-  const p = await loadPlayer(admin(), user.id);
-  if (!p || !p.character.onboarded) redirect('/onboarding');
+  if (!supabaseConfigured() || !adminConfigured()) redirect('/setup');
+  const user = await currentUser();
+  if (!user) redirect('/login');
+  const db = admin();
+  const p = await loadPlayer(db, user.id);
+  if (!p) {
+    await ensureProfile(db, user);
+    redirect('/onboarding');
+  }
+  if (!p.character.onboarded) redirect('/onboarding');
   return p;
 });
-/** One load per request, shared by layout + page: rolls the day over if needed, then re-reads the player. */
+/** One load per request, shared by layout + page: rolls the day over if needed, skipping redundant player reloads. */
 export const getGameState = cache(async (): Promise<{ p: Player; day: DayState; view: ReturnType<typeof playerView> }> => {
   const p0 = await requirePlayerPage();
   const day = await ensureDailyState(admin(), p0, dungeonMaster());
-  const p = (await loadPlayer(admin(), p0.profile.id)) ?? p0; // events (e.g. a treasure chest) may have changed gold
+  const p = day.event?.event_type === 'treasure_chest'
+    ? ((await loadPlayer(admin(), p0.profile.id)) ?? p0)
+    : p0;
   return { p, day, view: playerView(p, day.today) };
+});
+
+export const loadGameNotifications = cache(async () => {
+  const user = await currentUser();
+  if (!user) return [];
+  return must<Array<{ id: string; notif_type: string; title: string; body: string | null; is_read: boolean; created_at: string }>>(
+    admin()
+      .from('notifications')
+      .select('id,notif_type,title,body,is_read,created_at')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(12),
+  );
 });

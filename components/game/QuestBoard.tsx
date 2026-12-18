@@ -8,6 +8,7 @@ import type { CompletionResult } from '@/lib/server/quests';
 import { isVerifiedFocusSession } from '@/lib/game/focus';
 import { cn } from '@/lib/utils';
 import { QuestCard, type QuestLite } from './QuestCard';
+import { dispatchOptimisticQuest } from './DailyProgressPill';
 import { useGame } from './GameProvider';
 
 interface FocusTimerState {
@@ -43,6 +44,7 @@ export function QuestBoard({
   campaignName = 'Focused Productivity',
   showInlineAdd = true,
   showMomentumReset = false,
+  serverVerifiedFocus,
   limit,
 }: {
   quests: QuestLite[];
@@ -50,6 +52,7 @@ export function QuestBoard({
   campaignName?: string;
   showInlineAdd?: boolean;
   showMomentumReset?: boolean;
+  serverVerifiedFocus?: Record<string, number>;
   limit?: number;
 }) {
   const router = useRouter();
@@ -57,7 +60,7 @@ export function QuestBoard({
   const dateKey = today ?? new Date().toISOString().slice(0, 10);
   const verifiedStorageKey = `phoenix.verified_focus:${dateKey}`;
 
-  const [busy, setBusy] = React.useState<string | null>(null);
+  const [inFlight, setInFlight] = React.useState<Set<string>>(new Set());
   const [done, setDone] = React.useState<Set<string>>(new Set());
   const [showCompleted, setShowCompleted] = React.useState(false);
 
@@ -80,11 +83,15 @@ export function QuestBoard({
   const sideQuests = pending.filter((q) => q.quest_type === 'side' && !q.habit_id);
   const dailyHabits = pending.filter((q) => q.quest_type === 'daily_challenge' || (q.quest_type === 'side' && !!q.habit_id));
 
-  // Hydrate active focus timer + verified focus badges from localStorage
+  // Hydrate verified focus badges (server wins + localStorage fallback) & active timer
   React.useEffect(() => {
     try {
-      const savedVerified = localStorage.getItem(verifiedStorageKey);
-      if (savedVerified) setVerifiedFocus(JSON.parse(savedVerified) as Record<string, number>);
+      const savedVerifiedRaw = localStorage.getItem(verifiedStorageKey);
+      const savedVerified = savedVerifiedRaw ? (JSON.parse(savedVerifiedRaw) as Record<string, number>) : {};
+      const merged = { ...savedVerified, ...(serverVerifiedFocus ?? {}) };
+      if (Object.keys(merged).length) {
+        setVerifiedFocus(merged);
+      }
 
       const raw = localStorage.getItem(FOCUS_STORAGE_KEY);
       if (!raw) return;
@@ -103,7 +110,7 @@ export function QuestBoard({
     } catch {
       // Ignore malformed storage state
     }
-  }, [dateKey, verifiedStorageKey, quests]);
+  }, [dateKey, verifiedStorageKey, quests, serverVerifiedFocus]);
 
   const persistFocus = React.useCallback((next: FocusTimerState | null) => {
     setFocus(next);
@@ -132,19 +139,42 @@ export function QuestBoard({
   );
 
   const complete = React.useCallback(
-    async (qId: string, opts?: { focusMinutes?: number; shortFocusNote?: boolean }) => {
-      if (busy) return;
-      setBusy(qId);
+    async (
+      qId: string,
+      opts?: {
+        focusMinutes?: number;
+        focusDurationSec?: number;
+        focusReachedZero?: boolean;
+        shortFocusNote?: boolean;
+      },
+    ) => {
+      if (inFlight.has(qId) || done.has(qId)) return;
+      const targetQuest = quests.find((q) => q.id === qId);
+      const optimisticXp = targetQuest ? targetQuest.xp_reward * (targetQuest.double_xp ? 2 : 1) : 0;
+      const prevFocus = focus?.questId === qId ? focus : null;
+      const prevVerifiedMins = verifiedFocus[qId];
+
+      // 0ms optimistic update: move quest to Completed, update counter, clear Focus bar
+      setInFlight((s) => new Set(s).add(qId));
+      setDone((s) => new Set(s).add(qId));
+      dispatchOptimisticQuest({ questId: qId, state: 'pending_complete', xp: optimisticXp });
+      if (opts?.focusMinutes !== undefined) {
+        recordVerifiedMinutes(qId, opts.focusMinutes);
+      }
+      if (prevFocus) {
+        persistFocus(null);
+      }
+
       try {
         const r = await api<CompletionResult>('/api/quests/complete', {
-          body: { questId: qId },
+          body: {
+            questId: qId,
+            ...(opts?.focusDurationSec !== undefined ? { focusDurationSec: opts.focusDurationSec } : {}),
+            ...(opts?.focusReachedZero !== undefined ? { focusReachedZero: opts.focusReachedZero } : {}),
+          },
         });
-        setDone((s) => new Set(s).add(qId));
-        if (opts?.focusMinutes !== undefined) {
-          recordVerifiedMinutes(qId, opts.focusMinutes);
-        }
-        if (focus?.questId === qId) {
-          persistFocus(null);
+        if (r.verifiedFocus && r.focusMinutes) {
+          recordVerifiedMinutes(qId, r.focusMinutes);
         }
         game.celebrate(r);
         if (opts?.shortFocusNote) {
@@ -155,18 +185,51 @@ export function QuestBoard({
         }
         router.refresh();
       } catch (e) {
+        if (e instanceof ApiError && (e.status === 409 || e.status === 410)) {
+          if (e.status === 410) {
+            setDone((s) => {
+              const next = new Set(s);
+              next.delete(qId);
+              return next;
+            });
+            dispatchOptimisticQuest({ questId: qId, state: 'rollback' });
+          }
+          router.refresh();
+          return;
+        }
+        // Roll back optimistic state cleanly on network / server failure
+        setDone((s) => {
+          const next = new Set(s);
+          next.delete(qId);
+          return next;
+        });
+        dispatchOptimisticQuest({ questId: qId, state: 'rollback' });
+        setVerifiedFocus((prev) => {
+          const next = { ...prev };
+          if (prevVerifiedMins !== undefined) next[qId] = prevVerifiedMins;
+          else delete next[qId];
+          try {
+            localStorage.setItem(verifiedStorageKey, JSON.stringify(next));
+          } catch {
+            // Ignore storage errors
+          }
+          return next;
+        });
+        if (prevFocus) {
+          persistFocus(prevFocus);
+        }
         game.play('error');
         game.haptic('error');
         game.toast({ tone: 'ember', title: (e as Error).message });
-        if (e instanceof ApiError && (e.status === 409 || e.status === 410)) {
-          if (focus?.questId === qId) persistFocus(null);
-          router.refresh();
-        }
       } finally {
-        setBusy(null);
+        setInFlight((s) => {
+          const next = new Set(s);
+          next.delete(qId);
+          return next;
+        });
       }
     },
-    [busy, focus?.questId, game, persistFocus, recordVerifiedMinutes, router],
+    [done, focus, game, inFlight, persistFocus, quests, recordVerifiedMinutes, router, verifiedFocus, verifiedStorageKey],
   );
 
   const finishActiveFocus = React.useCallback(
@@ -174,13 +237,22 @@ export function QuestBoard({
       const rem = liveRemaining(timer);
       const actualElapsedSec = Math.max(0, timer.totalDurationSec - rem);
       const reachedZero = rem === 0;
-      if (isVerifiedFocusSession(actualElapsedSec, reachedZero)) {
+      const reportedDurationSec = reachedZero ? timer.totalDurationSec : actualElapsedSec;
+      if (isVerifiedFocusSession(reportedDurationSec, reachedZero)) {
         const mins = reachedZero
           ? Math.round(timer.totalDurationSec / 60)
           : Math.max(5, Math.round(actualElapsedSec / 60));
-        void complete(timer.questId, { focusMinutes: mins });
+        void complete(timer.questId, {
+          focusMinutes: mins,
+          focusDurationSec: reportedDurationSec,
+          focusReachedZero: reachedZero,
+        });
       } else {
-        void complete(timer.questId, { shortFocusNote: true });
+        void complete(timer.questId, {
+          focusDurationSec: reportedDurationSec,
+          focusReachedZero: false,
+          shortFocusNote: true,
+        });
       }
     },
     [complete],
@@ -364,7 +436,7 @@ export function QuestBoard({
             <button
               type="button"
               onClick={() => finishActiveFocus(focus)}
-              disabled={busy === focus.questId}
+              disabled={inFlight.has(focus.questId)}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-[#22C55E]/40 bg-[#22C55E]/15 px-2.5 text-xs font-semibold text-[#22C55E] hover:bg-[#22C55E]/25 disabled:opacity-50"
             >
               <Check className="h-3 w-3" aria-hidden />
@@ -473,7 +545,7 @@ export function QuestBoard({
                     key={q.id}
                     quest={q}
                     done={false}
-                    busy={busy === q.id}
+                    busy={inFlight.has(q.id)}
                     isFocused={focus?.questId === q.id}
                     onComplete={() => void complete(q.id)}
                     onFocus={() => openFocusBar(q, 25, false)}

@@ -2,6 +2,7 @@ import { ALL_QUESTS_BONUS } from '@/lib/game/xp';
 import { finalizeRewards } from '@/lib/game/effects';
 import { damageForQuest } from '@/lib/game/bosses';
 import { todayInTz } from '@/lib/game/dates';
+import { isVerifiedFocusSession } from '@/lib/game/focus';
 import { computeBaseRewards, inferTags, normalizeTags } from '@/lib/game/rewards';
 import { cleanText } from '@/lib/ai/sanitize';
 import type { HybridDungeonMaster } from '@/lib/ai/hybrid';
@@ -20,7 +21,34 @@ export interface CompletionResult {
   dayCleared: { xp: number; gold: number } | null;
   progress: ProgressResult; bosses: BossHit[]; awards: AwardSummary;
   guild: { title: string; current: number; target: number; completed: boolean } | null;
+  verifiedFocus: boolean;
+  focusMinutes: number | null;
   warnings: string[];
+}
+
+export interface CompleteQuestFocusOpts {
+  durationSec?: number;
+  reachedZero?: boolean;
+}
+
+export function encodeQuestXpSource(questType: QuestType, questId: string, verifiedFocusMinutes?: number | null): string {
+  if (verifiedFocusMinutes && verifiedFocusMinutes >= 5) {
+    return `quest:${questType}:focus:${Math.round(verifiedFocusMinutes)}:${questId}`;
+  }
+  return `quest:${questType}`;
+}
+
+export function parseVerifiedFocusFromXpLogs(rows: Array<{ source: string }>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const row of rows) {
+    const match = /^quest:[a-z_]+:focus:(\d+):([0-9a-f-]+)$/i.exec(row.source);
+    if (!match) continue;
+    const mins = Number(match[1]);
+    if (Number.isFinite(mins) && mins >= 5 && !(match[2] in out)) {
+      out[match[2]] = mins;
+    }
+  }
+  return out;
 }
 const emptyAwards = (): AwardSummary => ({ achievements: [], chapters: [], items: [], titles: [], extra: null });
 
@@ -66,8 +94,19 @@ async function contributeToGuild(db: Db, cid: string, xpEarned: number, bonusPct
  * completed once); the primary reward is one atomic compare-and-set; everything after it is best-effort
  * and reported in `warnings` rather than failing a quest the player has genuinely finished.
  */
-export async function completeQuest(db: Db, p: Player, questId: string, now = new Date()): Promise<CompletionResult> {
+export async function completeQuest(
+  db: Db,
+  p: Player,
+  questId: string,
+  now = new Date(),
+  focusOpts?: CompleteQuestFocusOpts,
+): Promise<CompletionResult> {
   const cid = p.character.id, today = todayInTz(p.profile.timezone, now);
+  const hasFocusMeta = focusOpts?.durationSec !== undefined || focusOpts?.reachedZero !== undefined;
+  const elapsedSec = Math.max(0, Math.min(14_400, Math.round(focusOpts?.durationSec ?? 0)));
+  const reachedZero = Boolean(focusOpts?.reachedZero);
+  const verifiedFocus = hasFocusMeta && isVerifiedFocusSession(elapsedSec, reachedZero);
+  const focusMinutes = verifiedFocus ? Math.max(5, Math.min(240, Math.round(Math.max(300, elapsedSec) / 60))) : null;
   const gate = await db.from('quests').update({ status: 'completed', completed_at: now.toISOString() })
     .eq('id', questId).eq('character_id', cid).eq('status', 'pending').eq('quest_date', today).select('*');
   if (gate.error) throw new Error(gate.error.message);
@@ -108,21 +147,30 @@ export async function completeQuest(db: Db, p: Player, questId: string, now = ne
   const step = async <T>(label: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
     try { return await fn(); } catch (e) { warnings.push(label); console.error(`[completeQuest] ${label}:`, (e as Error).message); return fallback; }
   };
-  await step('ledger', async () => {
-    const xpRows = [{ character_id: cid, source: `quest:${quest.quest_type}`, amount: fin.xp }];
-    const goldRows = [{ character_id: cid, amount: fin.gold, reason: `Quest: ${quest.title}`.slice(0, 120) }];
-    if (dayCleared) { xpRows.push({ character_id: cid, source: 'day_cleared', amount: dayCleared.xp }); goldRows.push({ character_id: cid, amount: dayCleared.gold, reason: 'All quests cleared' }); }
-    await db.from('xp_log').insert(xpRows); await db.from('gold_transactions').insert(goldRows);
-  }, undefined);
-  if (quest.goal_id) await step('goal', async () => { await db.from('goals').update({ status: 'done', completed_at: now.toISOString() }).eq('id', quest.goal_id!).eq('character_id', cid); }, undefined);
-  const boss = await step('boss', () => hitBosses(db, p, quest, fin.xp), { hits: [] as BossHit[], extra: null as ProgressResult | null });
+  const [, , boss, guild] = await Promise.all([
+    step('ledger', async () => {
+      const xpRows = [{ character_id: cid, source: encodeQuestXpSource(quest.quest_type, quest.id, focusMinutes), amount: fin.xp }];
+      const goldRows = [{ character_id: cid, amount: fin.gold, reason: `Quest: ${quest.title}`.slice(0, 120) }];
+      if (dayCleared) { xpRows.push({ character_id: cid, source: 'day_cleared', amount: dayCleared.xp }); goldRows.push({ character_id: cid, amount: dayCleared.gold, reason: 'All quests cleared' }); }
+      await Promise.all([db.from('xp_log').insert(xpRows), db.from('gold_transactions').insert(goldRows)]);
+    }, undefined),
+    quest.goal_id
+      ? step('goal', async () => { await db.from('goals').update({ status: 'done', completed_at: now.toISOString() }).eq('id', quest.goal_id!).eq('character_id', cid); }, undefined)
+      : Promise.resolve(undefined),
+    step('boss', () => hitBosses(db, p, quest, fin.xp), { hits: [] as BossHit[], extra: null as ProgressResult | null }),
+    step('guild', () => contributeToGuild(db, cid, fin.xp, fxBonusGuild), null),
+  ]);
   progress = mergeProgress(progress, boss.extra);
-  const guild = await step('guild', () => contributeToGuild(db, cid, fin.xp, fxBonusGuild), null);
   const awards = await step('awards', () => runAwards(db, { characterId: cid, userId: p.profile.id, campaignId: p.character.active_campaign_id }), emptyAwards());
   progress = mergeProgress(progress, awards.extra);
   if (progress.leveledUp) await step('notify', () => notify(db, p.profile.id, { type: 'level', title: `Level ${progress.levelAfter}!`, body: `You reached level ${progress.levelAfter}.` }), undefined);
 
-  return { quest: { id: quest.id, title: quest.title, type: quest.quest_type }, xp: fin.xp, gold: fin.gold, stats: fin.stats, bonuses: fin.bonuses, dayCleared, progress, bosses: boss.hits, awards, guild, warnings };
+  return {
+    quest: { id: quest.id, title: quest.title, type: quest.quest_type },
+    xp: fin.xp, gold: fin.gold, stats: fin.stats, bonuses: fin.bonuses,
+    dayCleared, progress, bosses: boss.hits, awards, guild,
+    verifiedFocus, focusMinutes, warnings,
+  };
 }
 
 export async function createQuickQuest(

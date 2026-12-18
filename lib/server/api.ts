@@ -11,8 +11,16 @@ import { ensureProfile, loadPlayer, type Player } from './player';
 import { HttpError, type Db } from './util';
 import { logEvent } from './logger';
 import { checkRateLimit, clientIpFromRequest } from './rate-limit';
+import { extractBearerToken, shouldEnforceCsrfOrigin } from './auth-request';
 
-export interface ApiCtx { req: Request; user: { id: string; email?: string | null }; db: Db; p: Player; dm: HybridDungeonMaster }
+export interface ApiCtx {
+  req: Request;
+  user: { id: string; email?: string | null };
+  db: Db;
+  p: Player;
+  dm: HybridDungeonMaster;
+  timeDb: <T>(fn: () => Promise<T>) => Promise<T>;
+}
 
 function originHost(origin: string): string | null {
   try {
@@ -28,7 +36,7 @@ export interface ApiOptions {
   rateLimit?: { scope?: string; limit?: number; windowSec?: number };
 }
 
-/** Wraps a route handler: config check → CSRF origin check → auth → rate limit → player load → error mapping. */
+/** Wraps a route handler: config check → auth (Bearer JWT or SSR Cookie + CSRF origin) → rate limit → player load → error mapping. */
 export function api(fn: (c: ApiCtx) => Promise<unknown>, opts: ApiOptions = {}) {
   const needsPlayer = opts.player !== false;
   return async (req: Request): Promise<Response> => {
@@ -37,17 +45,33 @@ export function api(fn: (c: ApiCtx) => Promise<unknown>, opts: ApiOptions = {}) 
     let userId: string | undefined;
     try {
       if (!supabaseConfigured() || !adminConfigured()) throw new HttpError(503, 'The server is not configured yet. See /setup.');
-      const origin = req.headers.get('origin');
-      const hostRaw = req.headers.get('x-forwarded-host') ?? req.headers.get('host');
-      const host = hostRaw?.split(',')[0]?.trim();
-      if (req.method !== 'GET' && origin && host) {
-        const parsedHost = originHost(origin);
-        if (!parsedHost || parsedHost !== host) throw new HttpError(403, 'Cross-origin request blocked.');
+
+      const authStart = Date.now();
+      const rawAuth = req.headers.get('authorization');
+      const bearerToken = extractBearerToken(rawAuth);
+      if (rawAuth && !bearerToken) throw new HttpError(401, 'Unauthorized');
+
+      const db = admin();
+      let user: { id: string; email?: string | null } | null = null;
+      if (bearerToken) {
+        const { data, error } = await db.auth.getUser(bearerToken);
+        if (error || !data.user) throw new HttpError(401, 'Unauthorized');
+        user = data.user;
+      } else {
+        const origin = req.headers.get('origin');
+        const hostRaw = req.headers.get('x-forwarded-host') ?? req.headers.get('host');
+        const host = hostRaw?.split(',')[0]?.trim();
+        if (shouldEnforceCsrfOrigin({ method: req.method, hasValidBearer: false }) && origin && host) {
+          const parsedHost = originHost(origin);
+          if (!parsedHost || parsedHost !== host) throw new HttpError(403, 'Cross-origin request blocked.');
+        }
+        const supabase = await createClient();
+        const { data } = await supabase.auth.getUser();
+        user = data.user;
       }
-      const supabase = await createClient();
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new HttpError(401, 'Please sign in.');
       userId = user.id;
+      const authMs = Date.now() - authStart;
 
       const rlKey = opts.rateLimit?.scope ? `${opts.rateLimit.scope}:user:${user.id}` : `user:${user.id}`;
       const rl = await checkRateLimit(rlKey, {
@@ -70,17 +94,45 @@ export function api(fn: (c: ApiCtx) => Promise<unknown>, opts: ApiOptions = {}) 
         );
       }
 
-      const db = admin();
-      await ensureProfile(db, user);
-      const p = await loadPlayer(db, user.id);
-      if (needsPlayer && (!p || !p.character.onboarded)) throw new HttpError(409, 'Create your character first.');
-      const out = await fn({ req, user, db, p: p as Player, dm: dungeonMaster() });
-      logEvent('info', 'api_request', { path, method: req.method, userId: user.id, status: 200, durationMs: Date.now() - startMs });
+      const playerStart = Date.now();
+      let p = await loadPlayer(db, user.id);
+      if (!p) {
+        await ensureProfile(db, user);
+        if (needsPlayer) throw new HttpError(409, 'Create your character first.');
+      }
+      if (needsPlayer && !p!.character.onboarded) throw new HttpError(409, 'Create your character first.');
+      const playerMs = Date.now() - playerStart;
+
+      let dbStepsMs = 0;
+      const timeDb = async <T>(work: () => Promise<T>): Promise<T> => {
+        const t0 = Date.now();
+        try {
+          return await work();
+        } finally {
+          dbStepsMs += Date.now() - t0;
+        }
+      };
+
+      const out = await fn({ req, user, db, p: p as Player, dm: dungeonMaster(), timeDb });
+      const totalMs = Date.now() - startMs;
+      const serverTiming = `total;dur=${totalMs}, auth;dur=${authMs}, player;dur=${playerMs}, dbSteps;dur=${dbStepsMs}`;
+      logEvent('info', 'api_request', {
+        path,
+        method: req.method,
+        userId: user.id,
+        status: 200,
+        authMode: bearerToken ? 'bearer' : 'cookie',
+        durationMs: totalMs,
+        authMs,
+        playerMs,
+        dbStepsMs,
+      });
       return NextResponse.json(out ?? { ok: true }, {
         headers: {
           'X-RateLimit-Limit': String(rl.limit),
           'X-RateLimit-Remaining': String(rl.remaining),
           'X-RateLimit-Reset': String(Math.ceil(rl.resetAt / 1000)),
+          'Server-Timing': serverTiming,
         },
       });
     } catch (e) {

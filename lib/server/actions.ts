@@ -19,13 +19,23 @@ import { materializeToday } from './daily';
 const flavor = (type: QuestType, seed: string) => `${OPENERS[type][hashString(seed) % OPENERS[type].length]} ${CLOSERS[hashString(seed + 'c') % CLOSERS.length]}`;
 
 // ── goals & habits (real-life tasks converted into quests) ──
-export async function createGoal(db: Db, p: Player, input: z.infer<typeof GoalSchema>, now = new Date()) {
-  if ((await countOf(db.from('goals').select('id', HEAD).eq('character_id', p.character.id).eq('status', 'active'))) >= 50) throw new HttpError(400, 'You have 50 active goals. Finish or drop some first.');
+export async function createGoal(
+  db: Db,
+  p: Player,
+  input: z.infer<typeof GoalSchema>,
+  now = new Date(),
+  opts: { skipCountCheck?: boolean; skipMaterialize?: boolean } = {},
+) {
+  if (!opts.skipCountCheck && (await countOf(db.from('goals').select('id', HEAD).eq('character_id', p.character.id).eq('status', 'active'))) >= 50) {
+    throw new HttpError(400, 'You have 50 active goals. Finish or drop some first.');
+  }
   const title = cleanText(input.title, 160), tags = normalizeTags(input.tags ?? []);
   const goal = await must<GoalRow>(db.from('goals').insert({
     character_id: p.character.id, title, notes: input.notes ? cleanText(input.notes, 400) : null, tags: tags.length ? tags : inferTags(title), quest_type: input.questType, due_date: input.dueDate ?? null,
   }).select('*').single());
-  const onBoard = await materializeToday(db, p, { type: goal.quest_type, title: goal.title, description: flavor(goal.quest_type, goal.id), tags: goal.tags, goalId: goal.id }, now);
+  const onBoard = opts.skipMaterialize
+    ? false
+    : await materializeToday(db, p, { type: goal.quest_type, title: goal.title, description: flavor(goal.quest_type, goal.id), tags: goal.tags, goalId: goal.id }, now);
   return { goal, onBoard };
 }
 export async function setGoalStatus(db: Db, p: Player, id: string, status: 'active' | 'done' | 'dropped') {

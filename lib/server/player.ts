@@ -20,10 +20,12 @@ export async function ensureProfile(db: Db, user: { id: string; email?: string |
 }
 
 export async function loadPlayer(db: Db, userId: string): Promise<Player | null> {
-  const character = await maybe<CharacterRow>(db.from('characters').select('*').eq('user_id', userId).maybeSingle());
-  if (!character) return null;
-  const [profile, statsRow, streak, pts, campaign] = await Promise.all([
-    must<ProfileRow>(db.from('profiles').select('*').eq('id', userId).single()),
+  const [character, profile] = await Promise.all([
+    maybe<CharacterRow>(db.from('characters').select('*').eq('user_id', userId).maybeSingle()),
+    maybe<ProfileRow>(db.from('profiles').select('*').eq('id', userId).maybeSingle()),
+  ]);
+  if (!character || !profile) return null;
+  const [statsRow, streak, pts, campaign] = await Promise.all([
     must<Record<string, unknown>>(db.from('character_stats').select('*').eq('character_id', character.id).single()),
     must<StreakRow>(db.from('streaks').select('*').eq('character_id', character.id).single()),
     must<{ available_points: number; spent_points: number }>(db.from('character_skill_points').select('*').eq('character_id', character.id).single()),
@@ -67,9 +69,20 @@ export const OnboardSchema = z.object({
 export type OnboardInput = z.infer<typeof OnboardSchema>;
 
 /** Makes sure a character has a progress row for every chapter of a campaign (chapter 1 starts unlocked). */
-export async function seedStoryProgress(db: Db, characterId: string, campaignId: string): Promise<void> {
-  const chapters = await must<ChapterRow[]>(db.from('story_chapters').select('*').eq('campaign_id', campaignId).order('chapter_number'));
-  const have = await must<StoryProgressRow[]>(db.from('character_story_progress').select('chapter_id').eq('character_id', characterId));
+export async function seedStoryProgress(
+  db: Db,
+  characterId: string,
+  campaignId: string,
+  preloadedChapters?: ChapterRow[],
+): Promise<void> {
+  const [chapters, have] = await Promise.all([
+    preloadedChapters
+      ? Promise.resolve(preloadedChapters)
+      : must<ChapterRow[]>(db.from('story_chapters').select('*').eq('campaign_id', campaignId).order('chapter_number')),
+    preloadedChapters
+      ? Promise.resolve([] as StoryProgressRow[])
+      : must<StoryProgressRow[]>(db.from('character_story_progress').select('chapter_id').eq('character_id', characterId)),
+  ]);
   const haveIds = new Set(have.map((r) => r.chapter_id));
   const rows = chapters.filter((c) => !haveIds.has(c.id)).map((c) => ({
     character_id: characterId, chapter_id: c.id, status: c.chapter_number === 1 ? 'unlocked' : 'locked', unlocked_at: c.chapter_number === 1 ? new Date().toISOString() : null,
@@ -78,36 +91,65 @@ export async function seedStoryProgress(db: Db, characterId: string, campaignId:
 }
 
 export async function createCharacter(db: Db, userId: string, input: OnboardInput): Promise<Player> {
-  const existing = await loadPlayer(db, userId);
-  if (existing?.character.onboarded) throw new HttpError(409, 'You already have a character.');
-  const campaign = await must<CampaignRow>(db.from('campaigns').select('*').eq('slug', input.campaignSlug).single());
+  const [existingChar, initialProfile, campaign] = await Promise.all([
+    maybe<{ id: string; onboarded: boolean }>(db.from('characters').select('id,onboarded').eq('user_id', userId).maybeSingle()),
+    maybe<ProfileRow>(db.from('profiles').select('*').eq('id', userId).maybeSingle()),
+    must<CampaignRow>(db.from('campaigns').select('*').eq('slug', input.campaignSlug).single()),
+  ]);
+  if (existingChar?.onboarded) throw new HttpError(409, 'You already have a character.');
+
+  let profile = initialProfile;
+  if (!profile) {
+    await ensureProfile(db, { id: userId });
+    profile = await must<ProfileRow>(db.from('profiles').select('*').eq('id', userId).single());
+  }
+
   const resolvedClass = input.characterClass ?? defaultClassForCampaign(input.campaignSlug);
   const gh = input.githubUsername?.trim();
-  if (gh) {
-    const existingProf = await maybe<{ notification_prefs: Record<string, unknown> | null }>(
-      db.from('profiles').select('notification_prefs').eq('id', userId).maybeSingle(),
-    );
-    const prefs = { ...(existingProf?.notification_prefs ?? {}), github_username: gh };
-    await db
-      .from('profiles')
-      .update({
-        notification_prefs: prefs,
-        ...(input.timezone ? { timezone: safeTimezone(input.timezone) } : {}),
-      })
-      .eq('id', userId);
-  } else if (input.timezone) {
-    await db.from('profiles').update({ timezone: safeTimezone(input.timezone) }).eq('id', userId);
+  const nextTimezone = input.timezone ? safeTimezone(input.timezone) : undefined;
+  const profilePatch: Record<string, unknown> = {};
+  if (nextTimezone) {
+    profilePatch.timezone = nextTimezone;
+    profile = { ...profile, timezone: nextTimezone };
   }
-  const ch = await must<CharacterRow>(db.from('characters').insert({
-    user_id: userId, name: cleanText(input.name, 24), character_class: resolvedClass, active_campaign_id: campaign.id,
-    focus_stats: input.focusStats, difficulty: input.difficulty, onboarded: true,
-  }).select('*').single(), 'create character');
-  await must(db.from('character_stats').insert({ character_id: ch.id, ...classStats(resolvedClass) }));
-  await must(db.from('streaks').insert({ character_id: ch.id }));
-  await must(db.from('character_skill_points').insert({ character_id: ch.id }));
-  await seedStoryProgress(db, ch.id, campaign.id);
-  await notify(db, userId, { type: 'welcome', title: `System initialized, ${ch.name}`, body: 'Today\'s execution board is live. Complete your first quest to start your streak.' });
-  return (await loadPlayer(db, userId))!;
+  if (gh) {
+    const prefs = { ...(profile.notification_prefs ?? {}), github_username: gh };
+    profilePatch.notification_prefs = prefs;
+    profile = { ...profile, notification_prefs: prefs };
+  }
+
+  const [ch, , chapters] = await Promise.all([
+    must<CharacterRow>(db.from('characters').insert({
+      user_id: userId, name: cleanText(input.name, 24), character_class: resolvedClass, active_campaign_id: campaign.id,
+      focus_stats: input.focusStats, difficulty: input.difficulty, onboarded: true,
+    }).select('*').single(), 'create character'),
+    Object.keys(profilePatch).length ? db.from('profiles').update(profilePatch).eq('id', userId) : Promise.resolve(null),
+    must<ChapterRow[]>(db.from('story_chapters').select('*').eq('campaign_id', campaign.id).order('chapter_number')),
+  ]);
+
+  const initialStats = { ...EMPTY_STATS, ...classStats(resolvedClass) };
+  await Promise.all([
+    must(db.from('character_stats').insert({ character_id: ch.id, ...classStats(resolvedClass) })),
+    must(db.from('streaks').insert({ character_id: ch.id })),
+    must(db.from('character_skill_points').insert({ character_id: ch.id })),
+    seedStoryProgress(db, ch.id, campaign.id, chapters),
+    notify(db, userId, { type: 'welcome', title: `System initialized, ${ch.name}`, body: 'Today\'s execution board is live. Complete your first quest to start your streak.' }),
+  ]);
+
+  return {
+    profile,
+    character: { ...ch, gold: num(ch.gold), lifetime_xp: num(ch.lifetime_xp) },
+    stats: initialStats,
+    streak: {
+      character_id: ch.id,
+      current_streak: 0,
+      longest_streak: 0,
+      last_active_date: null,
+      freeze_tokens: 1,
+    },
+    points: { available: 0, spent: 0 },
+    campaign,
+  };
 }
 
 export async function switchCampaign(db: Db, p: Player, slug: string): Promise<CampaignRow> {

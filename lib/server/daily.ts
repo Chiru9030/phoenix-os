@@ -9,9 +9,18 @@ import { HEAD, countOf, maybe, must, type Db } from './util';
 import type { BossRow, BriefingRow, EventRow, GoalRow, HabitRow, QuestRow } from './rows';
 import type { Player } from './player';
 import { grantProgress, loadEffects } from './progress';
+import { parseVerifiedFocusFromXpLogs } from './quests';
 import { notify, prefAllows } from './notify';
 
-export interface DayState { today: string; quests: QuestRow[]; briefing: BriefingRow | null; event: EventRow | null; boss: BossRow | null; hiddenBoss: BossRow | null }
+export interface DayState {
+  today: string;
+  quests: QuestRow[];
+  briefing: BriefingRow | null;
+  event: EventRow | null;
+  boss: BossRow | null;
+  hiddenBoss: BossRow | null;
+  verifiedFocus: Record<string, number>;
+}
 const TYPE_ORDER: Record<string, number> = { boss_fight: 0, main: 1, daily_challenge: 2, side: 3 };
 
 async function currentChapterTitle(db: Db, p: Player): Promise<string | undefined> {
@@ -77,23 +86,47 @@ async function persistEvent(db: Db, p: Player, dm: HybridDungeonMaster, today: s
   await notify(db, p.profile.id, { type: 'event', title: EVENT_TITLES[type], body: info.description });
 }
 
-async function generateDay(db: Db, p: Player, dm: HybridDungeonMaster, today: string, now: Date, push: boolean) {
+async function generateDay(
+  db: Db,
+  p: Player,
+  dm: HybridDungeonMaster,
+  today: string,
+  now: Date,
+  push: boolean,
+  opts: { skipClearPending?: boolean } = {},
+) {
   const cid = p.character.id;
-  await db.from('quests').delete().eq('character_id', cid).eq('quest_date', today).eq('status', 'pending'); // clear debris from a crashed attempt
-  const fx = await loadEffects(db, cid);
-  const existing = await maybe<EventRow>(db.from('random_events').select('*').eq('character_id', cid).eq('event_date', today).maybeSingle());
+  const [, fx, existing, ctx] = await Promise.all([
+    opts.skipClearPending
+      ? Promise.resolve(null)
+      : db.from('quests').delete().eq('character_id', cid).eq('quest_date', today).eq('status', 'pending'),
+    loadEffects(db, cid),
+    maybe<EventRow>(db.from('random_events').select('*').eq('character_id', cid).eq('event_date', today).maybeSingle()),
+    buildQuestContext(db, p, today, false),
+  ]);
   const eventType = existing?.event_type ?? rollDailyEvent(isWeekend(today), fx.eventChanceBonusPct);
   const isDouble = eventType === 'double_xp';
-  const ctx = await buildQuestContext(db, p, today, isDouble);
+  ctx.doubleXpActive = isDouble;
   const dq = await dm.generateDailyQuests(ctx);
   const rows = dq.value.map((d) => questRow(p, today, d, dq.source, isDouble));
   const shown = dq.value.map((d) => ({ type: d.type, title: d.title }));
-  if (eventType === 'secret_quest') { const s = dm.secretQuest(ctx); rows.push(questRow(p, today, s, 'event', isDouble, 2)); shown.push({ type: s.type, title: s.title }); }
-  await must(db.from('quests').insert(rows), 'insert quests');
-  if (eventType) await persistEvent(db, p, dm, today, eventType, now);
-  const brief = await dm.generateBriefing({ ...ctx, drafts: shown, eventDescription: eventType ? describeEvent(eventType).description : undefined });
-  await must(db.from('daily_briefings').update({ narrative: brief.value, generated_by: brief.source === 'ai' ? brief.provider : 'offline' }).eq('character_id', cid).eq('briefing_date', today));
-  if (prefAllows(p.profile.notification_prefs, 'morning_quests')) await notify(db, p.profile.id, { type: 'morning', title: 'Your quests are ready', body: `${shown.length} quests await, ${p.character.name}.`, push });
+  if (eventType === 'secret_quest') {
+    const s = dm.secretQuest(ctx);
+    rows.push(questRow(p, today, s, 'event', isDouble, 2));
+    shown.push({ type: s.type, title: s.title });
+  }
+  const eventDescription = eventType ? describeEvent(eventType).description : undefined;
+  const [brief] = await Promise.all([
+    dm.generateBriefing({ ...ctx, drafts: shown, eventDescription }),
+    must(db.from('quests').insert(rows), 'insert quests'),
+    eventType ? persistEvent(db, p, dm, today, eventType, now) : Promise.resolve(),
+  ]);
+  await Promise.all([
+    must(db.from('daily_briefings').update({ narrative: brief.value, generated_by: brief.source === 'ai' ? brief.provider : 'offline' }).eq('character_id', cid).eq('briefing_date', today)),
+    prefAllows(p.profile.notification_prefs, 'morning_quests')
+      ? notify(db, p.profile.id, { type: 'morning', title: 'Your quests are ready', body: `${shown.length} quests await, ${p.character.name}.`, push })
+      : Promise.resolve(),
+  ]);
 }
 
 async function ensureBoss(db: Db, p: Player, dm: HybridDungeonMaster, now: Date) {
@@ -114,14 +147,23 @@ async function ensureBoss(db: Db, p: Player, dm: HybridDungeonMaster, now: Date)
 
 export async function loadDay(db: Db, p: Player, today: string): Promise<DayState> {
   const cid = p.character.id;
-  const [quests, briefing, event, bosses] = await Promise.all([
+  const [quests, briefing, event, bosses, focusLogs] = await Promise.all([
     must<QuestRow[]>(db.from('quests').select('*').eq('character_id', cid).eq('quest_date', today).order('created_at')),
     maybe<BriefingRow>(db.from('daily_briefings').select('*').eq('character_id', cid).eq('briefing_date', today).maybeSingle()),
     maybe<EventRow>(db.from('random_events').select('*').eq('character_id', cid).eq('event_date', today).maybeSingle()),
     must<BossRow[]>(db.from('boss_battles').select('*').eq('character_id', cid).eq('status', 'active')),
+    must<{ source: string }[]>(db.from('xp_log').select('source').eq('character_id', cid).like('source', 'quest:%:focus:%').order('created_at', { ascending: false }).limit(24)),
   ]);
   quests.sort((a, b) => (a.status === b.status ? 0 : a.status === 'pending' ? -1 : 1) || TYPE_ORDER[a.quest_type] - TYPE_ORDER[b.quest_type]);
-  return { today, quests, briefing: briefing && briefing.generated_by !== 'pending' ? briefing : null, event, boss: bosses.find((b) => !b.is_hidden) ?? null, hiddenBoss: bosses.find((b) => b.is_hidden) ?? null };
+  return {
+    today,
+    quests,
+    briefing: briefing && briefing.generated_by !== 'pending' ? briefing : null,
+    event,
+    boss: bosses.find((b) => !b.is_hidden) ?? null,
+    hiddenBoss: bosses.find((b) => b.is_hidden) ?? null,
+    verifiedFocus: parseVerifiedFocusFromXpLogs(focusLogs),
+  };
 }
 
 /** Lazy daily rollover: safe to call on every page load. Exactly one request generates a given player-day. */
@@ -131,13 +173,21 @@ export async function ensureDailyState(
   p: Player,
   dm: HybridDungeonMaster,
   now = new Date(),
-  opts: { push?: boolean; skipLiveAi?: boolean } = {},
+  opts: { push?: boolean; skipLiveAi?: boolean; skipExpiryCleanup?: boolean } = {},
 ): Promise<DayState> {
   const effectiveDm = opts.skipLiveAi ? new HybridDungeonMaster(null) : dm;
   const cid = p.character.id, today = todayInTz(p.profile.timezone, now);
-  await db.from('quests').update({ status: 'expired' }).eq('character_id', cid).lt('quest_date', today).eq('status', 'pending');
-  await db.from('boss_battles').update({ status: 'fled', completed_at: now.toISOString() }).eq('character_id', cid).eq('status', 'active').lt('expires_at', now.toISOString());
-  let locked = await tryLock(db, cid, today);
+
+  let [, , locked] = await Promise.all([
+    opts.skipExpiryCleanup
+      ? Promise.resolve(null)
+      : db.from('quests').update({ status: 'expired' }).eq('character_id', cid).lt('quest_date', today).eq('status', 'pending'),
+    opts.skipExpiryCleanup
+      ? Promise.resolve(null)
+      : db.from('boss_battles').update({ status: 'fled', completed_at: now.toISOString() }).eq('character_id', cid).eq('status', 'active').lt('expires_at', now.toISOString()),
+    tryLock(db, cid, today),
+  ]);
+
   if (!locked) {
     const b = await maybe<BriefingRow & { created_at: string }>(db.from('daily_briefings').select('*').eq('character_id', cid).eq('briefing_date', today).maybeSingle());
     if (b && b.generated_by === 'pending' && now.getTime() - new Date(b.created_at).getTime() > 60_000) { // a previous attempt died mid-flight
@@ -153,11 +203,26 @@ export async function ensureDailyState(
     }
   }
   if (locked) {
-    try { await generateDay(db, p, effectiveDm, today, now, !!opts.push); }
-    catch (e) { await db.from('daily_briefings').delete().eq('character_id', cid).eq('briefing_date', today).eq('generated_by', 'pending'); throw e; }
+    try {
+      await Promise.all([
+        generateDay(db, p, effectiveDm, today, now, !!opts.push, { skipClearPending: !!opts.skipExpiryCleanup }),
+        ensureBoss(db, p, effectiveDm, now),
+      ]);
+    } catch (e) {
+      await db.from('daily_briefings').delete().eq('character_id', cid).eq('briefing_date', today).eq('generated_by', 'pending');
+      throw e;
+    }
+    return loadDay(db, p, today);
   }
-  await ensureBoss(db, p, effectiveDm, now);
-  return loadDay(db, p, today);
+
+  const day = await loadDay(db, p, today);
+  if (!day.boss) {
+    await ensureBoss(db, p, effectiveDm, now);
+    const bosses = await must<BossRow[]>(db.from('boss_battles').select('*').eq('character_id', cid).eq('status', 'active'));
+    day.boss = bosses.find((b) => !b.is_hidden) ?? null;
+    day.hiddenBoss = bosses.find((b) => b.is_hidden) ?? null;
+  }
+  return day;
 }
 
 /** A goal/habit added mid-day shows up on today's board immediately instead of tomorrow. */

@@ -11,6 +11,7 @@ import { BossCard } from '@/components/game/BossCard';
 import { EventBanner } from '@/components/game/EventBanner';
 import { GithubSyncButton } from '@/components/game/GithubSyncButton';
 import { BriefingVoiceButton } from '@/components/game/BriefingVoiceButton';
+import { DailyProgressPill } from '@/components/game/DailyProgressPill';
 import { resolveVoicePreset } from '@/lib/audio/voice-presets';
 
 export const metadata = { title: 'Today' };
@@ -32,7 +33,9 @@ export default async function Dashboard() {
 
   const todayIndex = (dayOfWeekFor(day.today) + 6) % 7;
   const todayXp = week.xpByDay[todayIndex] ?? 0;
-  const completedCount = day.quests.filter((q) => q.status === 'completed').length;
+  const completedQuests = day.quests.filter((q) => q.status === 'completed');
+  const completedCount = completedQuests.length;
+  const completedIds = completedQuests.map((q) => q.id);
   const totalCount = day.quests.length;
 
   const { pillars, maxScore } = computePillars(p.stats);
@@ -82,13 +85,12 @@ export default async function Dashboard() {
             hasCodeOrBuildQuest={hasCodeOrBuildQuest}
             today={day.today}
           />
-          <div className="num flex shrink-0 items-center gap-2 rounded-lg border border-[#222228] bg-[#111114] px-3 py-1.5 text-xs font-medium text-[#FAFAFA]">
-            <span className="h-2 w-2 rounded-full bg-[#22C55E]" aria-hidden />
-            <span>
-              {completedCount} / {totalCount} Quests Done ·{' '}
-              <span className="text-[#F97316]">+{todayXp} XP today</span>
-            </span>
-          </div>
+          <DailyProgressPill
+            initialDone={completedCount}
+            total={totalCount}
+            initialXp={todayXp}
+            completedIds={completedIds}
+          />
         </div>
       </section>
 
@@ -103,6 +105,7 @@ export default async function Dashboard() {
             campaignName={p.campaign?.name ?? 'Focused Productivity'}
             showInlineAdd
             showMomentumReset={showMomentumReset}
+            serverVerifiedFocus={day.verifiedFocus}
           />
         </section>
 

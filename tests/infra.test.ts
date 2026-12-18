@@ -11,6 +11,9 @@ import { getDungeonMaster, HybridDungeonMaster } from '@/lib/ai/hybrid';
 import { LlmError, type LlmTransport } from '@/lib/ai/llm';
 import { OfflineDungeonMaster } from '@/lib/ai/offline';
 import { cronAuthorized } from '@/lib/server/cron';
+import { extractBearerToken, shouldEnforceCsrfOrigin } from '@/lib/server/auth-request';
+import { formatDayBootstrap } from '@/lib/server/bootstrap';
+import { encodeQuestXpSource, parseVerifiedFocusFromXpLogs } from '@/lib/server/quests';
 import { logEvent } from '@/lib/server/logger';
 import { OnboardSchema, defaultClassForCampaign } from '@/lib/server/player';
 import { checkRateLimit, resetMemoryRateLimitStore, resolveRedisConfig } from '@/lib/server/rate-limit';
@@ -442,4 +445,102 @@ test('resolveRedisConfig & checkRateLimit use KV_REST_API_* fallback when UPSTAS
   assert.equal(rl.allowed, true);
   assert.equal(rl.remaining, 9);
   assert.equal(calledUrl, 'https://kv-redis.example.upstash.io/pipeline');
+});
+
+test('Bearer auth token extraction and CSRF origin rules handle mobile and browser safely', () => {
+  assert.equal(extractBearerToken('Bearer eyJ0eXAiOiJKV1QifQ.abc.def'), 'eyJ0eXAiOiJKV1QifQ.abc.def');
+  assert.equal(extractBearerToken('bearer   token-123  '), 'token-123');
+  assert.equal(extractBearerToken('Basic dXNlcjpwYXNz'), null);
+  assert.equal(extractBearerToken('Bearer '), null);
+  assert.equal(extractBearerToken(null), null);
+
+  assert.equal(shouldEnforceCsrfOrigin({ method: 'GET', hasValidBearer: false }), false);
+  assert.equal(shouldEnforceCsrfOrigin({ method: 'POST', hasValidBearer: true }), false);
+  assert.equal(shouldEnforceCsrfOrigin({ method: 'POST', hasValidBearer: false }), true);
+});
+
+test('Verified focus ledger encoding enforces >= 5m rule and hydrates cleanly across devices', () => {
+  const q1 = '11111111-1111-4111-8111-111111111111';
+  const q2 = '22222222-2222-4222-8222-222222222222';
+  assert.equal(encodeQuestXpSource('main', q1, null), 'quest:main');
+  assert.equal(encodeQuestXpSource('main', q1, 3), 'quest:main');
+  assert.equal(encodeQuestXpSource('main', q1, 25), `quest:main:focus:25:${q1}`);
+
+  const map = parseVerifiedFocusFromXpLogs([
+    { source: `quest:main:focus:25:${q1}` },
+    { source: `quest:side:focus:15:${q2}` },
+    { source: 'quest:side' },
+    { source: 'boss' },
+  ]);
+  assert.deepEqual(map, { [q1]: 25, [q2]: 15 });
+});
+
+test('formatDayBootstrap returns complete 1-call mobile payload with integer Core Pillars', () => {
+  const p = {
+    profile: {
+      id: 'u1',
+      username: 'alex',
+      display_name: 'Alex',
+      avatar_url: null,
+      timezone: 'Asia/Kolkata',
+      notification_prefs: { github_username: 'octocat', voice_preset: 'andrew' },
+      sound_enabled: false,
+    },
+    character: {
+      id: 'c1',
+      user_id: 'u1',
+      name: 'Alex',
+      character_class: 'Artificer',
+      level: 4,
+      current_xp: 40,
+      lifetime_xp: 380,
+      gold: 160,
+      avatar_seed: 'seed',
+      active_campaign_id: 'camp1',
+      focus_stats: ['coding_skill' as const],
+      difficulty: 'normal' as const,
+      onboarded: true,
+      created_at: '2026-12-18T00:00:00Z',
+    },
+    stats: { ...EMPTY_STATS, coding_skill: 9, intelligence: 5, wisdom: 2 },
+    streak: { character_id: 'c1', current_streak: 3, longest_streak: 5, last_active_date: '2026-12-18', freeze_tokens: 1 },
+    points: { available: 1, spent: 0 },
+    campaign: { id: 'camp1', slug: 'placement', name: 'Placement Campaign', description: null, icon: null, theme_color: null },
+  };
+  const day = {
+    today: '2026-12-18',
+    quests: [
+      {
+        id: 'q1', character_id: 'c1', quest_date: '2026-12-18', quest_type: 'main' as const,
+        title: 'Ship API', description: 'Build endpoint', tags: ['coding_practice'],
+        xp_reward: 60, gold_reward: 20, stat_rewards: { coding_skill: 2 }, status: 'completed' as const,
+        source: 'offline' as const, double_xp: false, goal_id: null, habit_id: null,
+        created_at: '2026-12-18T00:00:00Z', completed_at: '2026-12-18T01:00:00Z',
+      },
+      {
+        id: 'q2', character_id: 'c1', quest_date: '2026-12-18', quest_type: 'side' as const,
+        title: 'Read docs', description: 'Review notes', tags: ['study'],
+        xp_reward: 25, gold_reward: 10, stat_rewards: { intelligence: 1 }, status: 'pending' as const,
+        source: 'offline' as const, double_xp: false, goal_id: null, habit_id: null,
+        created_at: '2026-12-18T00:00:00Z', completed_at: null,
+      },
+    ],
+    briefing: { id: 'b1', character_id: 'c1', briefing_date: '2026-12-18', narrative: 'Brief.', generated_by: 'offline' },
+    event: null,
+    boss: null,
+    hiddenBoss: null,
+    verifiedFocus: { q1: 25 },
+  };
+
+  const out = formatDayBootstrap(p, day);
+  assert.equal(out.character.level, 4);
+  assert.equal(out.character.xp, 40);
+  assert.equal(out.character.rank, 1);
+  assert.equal(out.pillars.length, 4);
+  assert.ok(out.pillars.every((x) => Number.isInteger(x.score)));
+  assert.deepEqual(out.todayStats, { completed: 1, total: 2, xpToday: 60 });
+  assert.equal(out.githubUsername, 'octocat');
+  assert.equal(out.voicePreset, 'andrew');
+  assert.deepEqual(out.verifiedFocus, { q1: 25 });
+  assert.equal(out.player.level, 4);
 });

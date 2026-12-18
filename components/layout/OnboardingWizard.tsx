@@ -158,7 +158,6 @@ export function OnboardingWizard({
         },
       });
       router.push('/dashboard');
-      router.refresh();
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
