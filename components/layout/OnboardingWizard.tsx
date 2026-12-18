@@ -265,7 +265,7 @@ export function OnboardingWizard({
           )}
 
           <div className="flex items-center justify-end border-t border-[#222228] pt-4">
-            <Button type="submit" disabled={!nameValid}>
+            <Button type="submit" variant="primary" disabled={!nameValid}>
               <span>Next: Set First Target</span>
               <ArrowRight className="h-4 w-4" aria-hidden />
             </Button>
@@ -358,7 +358,7 @@ export function OnboardingWizard({
               <ArrowLeft className="h-4 w-4" aria-hidden />
               <span>Back</span>
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" variant="primary" disabled={busy}>
               <Rocket className="h-4 w-4" aria-hidden />
               <span>{busy ? 'Building Today\'s Board...' : 'Launch Today\'s Board'}</span>
             </Button>

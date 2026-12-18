@@ -3,6 +3,7 @@ import { api, body } from '@/lib/server/api';
 import { STAT_NAMES } from '@/lib/types';
 import { safeTimezone } from '@/lib/game/dates';
 import { cleanText } from '@/lib/ai/sanitize';
+import { VOICE_PRESET_IDS } from '@/lib/audio/voice-presets';
 import { HttpError } from '@/lib/server/util';
 
 const GITHUB_USERNAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
@@ -13,6 +14,7 @@ const Settings = z.object({
   timezone: z.string().max(64).optional(),
   soundEnabled: z.boolean().optional(),
   hapticsEnabled: z.boolean().optional(),
+  voicePreset: z.enum(VOICE_PRESET_IDS).optional(),
   githubUsername: z.union([z.literal(''), z.string().trim().regex(GITHUB_USERNAME_RE, 'Invalid GitHub username format.')]).optional(),
   difficulty: z.enum(['gentle', 'normal', 'hardcore']).optional(),
   focusStats: z.array(z.enum(STAT_NAMES)).max(3).optional(),
@@ -43,6 +45,10 @@ export const POST = api(async ({ req, db, p }) => {
   }
   if (s.hapticsEnabled !== undefined) {
     nextPrefs.haptics_enabled = s.hapticsEnabled;
+    prefsChanged = true;
+  }
+  if (s.voicePreset !== undefined) {
+    nextPrefs.voice_preset = s.voicePreset;
     prefsChanged = true;
   }
   if (s.githubUsername !== undefined) {

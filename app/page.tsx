@@ -39,18 +39,21 @@ export default async function Landing() {
     <div className="min-h-dvh bg-[#09090B] text-[#FAFAFA]">
       <header className="mx-auto flex max-w-6xl items-center justify-between border-b border-[#222228] px-4 py-4 md:px-8">
         <Logo />
-        <nav className="flex items-center gap-2">
+        <nav className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {user ? (
-            <Button asChild variant="primary">
+            <Button asChild variant="primary" size="sm" className="whitespace-nowrap">
               <Link href="/dashboard">Open Today</Link>
             </Button>
           ) : (
             <>
-              <Button asChild variant="ghost">
+              <Button asChild variant="ghost" size="sm" className="whitespace-nowrap">
                 <Link href="/login">Sign in</Link>
               </Button>
-              <Button asChild variant="primary">
-                <Link href="/signup">Start in 30 seconds</Link>
+              <Button asChild variant="outline" size="sm" className="whitespace-nowrap">
+                <Link href="/signup">
+                  <span className="sm:hidden">Start</span>
+                  <span className="hidden sm:inline">Start in 30 seconds</span>
+                </Link>
               </Button>
             </>
           )}
@@ -75,7 +78,7 @@ export default async function Landing() {
 
             <div className="flex flex-wrap items-center gap-3">
               {user ? (
-                <Button asChild size="lg">
+                <Button asChild variant="primary" size="lg">
                   <Link href="/dashboard">
                     <span>Open Today&apos;s Board</span>
                     <ArrowRight className="h-4 w-4" aria-hidden />
@@ -83,7 +86,7 @@ export default async function Landing() {
                 </Button>
               ) : (
                 <>
-                  <Button asChild size="lg">
+                  <Button asChild variant="primary" size="lg">
                     <Link href="/signup">
                       <span>Start in 30 seconds</span>
                       <ArrowRight className="h-4 w-4" aria-hidden />

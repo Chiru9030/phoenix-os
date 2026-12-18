@@ -10,6 +10,8 @@ import { QuestBoard } from '@/components/game/QuestBoard';
 import { BossCard } from '@/components/game/BossCard';
 import { EventBanner } from '@/components/game/EventBanner';
 import { GithubSyncButton } from '@/components/game/GithubSyncButton';
+import { BriefingVoiceButton } from '@/components/game/BriefingVoiceButton';
+import { resolveVoicePreset } from '@/lib/audio/voice-presets';
 
 export const metadata = { title: 'Today' };
 
@@ -38,6 +40,12 @@ export default async function Dashboard() {
   const githubUsername = typeof p.profile.notification_prefs?.github_username === 'string'
     ? p.profile.notification_prefs.github_username.trim()
     : '';
+  const voicePreset = resolveVoicePreset(
+    typeof p.profile.notification_prefs?.voice_preset === 'string'
+      ? p.profile.notification_prefs.voice_preset
+      : undefined,
+  ).id;
+  const briefingText = conciseBriefing(day.briefing?.narrative);
   const hasCodeOrBuildQuest = day.quests.some((q) => {
     const tags = q.tags.length ? q.tags : inferTags(q.title);
     return tags.some((t) => t === 'coding_practice' || t === 'internship' || t === 'creative' || t === 'finance');
@@ -62,9 +70,12 @@ export default async function Dashboard() {
             <span>·</span>
             <span className="text-[#F97316]">{p.campaign?.name ?? 'General Track'}</span>
           </div>
-          <p className="mt-1 line-clamp-1 text-xs text-[#A1A1AA]">
-            {conciseBriefing(day.briefing?.narrative)}
-          </p>
+          <div className="mt-1 flex items-center gap-2">
+            <p className="line-clamp-1 text-xs text-[#A1A1AA]">
+              {briefingText}
+            </p>
+            <BriefingVoiceButton text={briefingText} voiceId={voicePreset} />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-center">

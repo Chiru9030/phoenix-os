@@ -2,11 +2,13 @@
 
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
-import { Bot, CheckCircle2, GitBranch, LogOut } from 'lucide-react';
+import { Bot, CheckCircle2, GitBranch, LogOut, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge, Input, Label, Select } from '@/components/ui/primitives';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/client/api';
+import { playBriefingVoice, stopSpeaking } from '@/lib/audio/voice';
+import { VOICE_PRESETS, type VoicePresetId } from '@/lib/audio/voice-presets';
 import { STAT_LABELS, STAT_NAMES, type Difficulty, type StatName } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import type { AiPingResult, AiTelemetry } from '@/lib/ai/hybrid';
@@ -20,6 +22,7 @@ export interface SettingsData {
   focusStats: StatName[];
   soundEnabled: boolean;
   hapticsEnabled: boolean;
+  voicePreset: VoicePresetId;
   githubUsername: string;
   prefs: {
     morning_quests: boolean;
@@ -47,12 +50,15 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
   const [ghStatus, setGhStatus] = React.useState<string | null>(null);
   const [aiBusy, setAiBusy] = React.useState(false);
   const [aiPing, setAiPing] = React.useState<AiPingResult | null>(null);
+  const [voicePlaying, setVoicePlaying] = React.useState(false);
   const [zones, setZones] = React.useState<string[]>([initial.timezone]);
 
   React.useEffect(() => {
     const z = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone');
     if (z?.length) setZones(z.includes(initial.timezone) ? z : [initial.timezone, ...z]);
   }, [initial.timezone]);
+
+  React.useEffect(() => () => stopSpeaking(), []);
 
   const toggleFocus = (st: StatName) =>
     setS((x) => ({
@@ -75,6 +81,7 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
           timezone: s.timezone,
           soundEnabled: s.soundEnabled,
           hapticsEnabled: s.hapticsEnabled,
+          voicePreset: s.voicePreset,
           githubUsername: s.githubUsername.trim(),
           difficulty: s.difficulty,
           focusStats: s.focusStats,
@@ -307,6 +314,55 @@ export function SettingsClient({ initial }: { initial: SettingsData }) {
             <p className="text-xs text-[#71717A]">Vibration feedback on quest completion (off by default)</p>
           </div>
           <Switch id="hap" checked={s.hapticsEnabled} onCheckedChange={(v) => setS({ ...s, hapticsEnabled: v })} />
+        </div>
+
+        <div className="space-y-2 border-t border-[#222228] pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <Label htmlFor="voice-preset" className="mb-0 text-sm text-[#FAFAFA]">
+                Narrator voice
+              </Label>
+              <p className="text-xs text-[#71717A]">On-demand neural briefing voice (click Listen on Today; never auto-plays)</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Select
+              id="voice-preset"
+              value={s.voicePreset}
+              onChange={(e) => setS({ ...s, voicePreset: e.target.value as VoicePresetId })}
+              className="sm:max-w-xs"
+            >
+              {VOICE_PRESETS.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </Select>
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              onClick={async () => {
+                if (voicePlaying) {
+                  stopSpeaking();
+                  setVoicePlaying(false);
+                  return;
+                }
+                setVoicePlaying(true);
+                await playBriefingVoice(
+                  'System Tactician online. Main quest queued—start a 25-minute focus session.',
+                  {
+                    voiceId: s.voicePreset,
+                    onEnd: () => setVoicePlaying(false),
+                    onError: () => setVoicePlaying(false),
+                  },
+                );
+              }}
+            >
+              <Volume2 className="h-4 w-4 text-[#F97316]" aria-hidden />
+              <span>{voicePlaying ? 'Stop Preview' : 'Preview Voice'}</span>
+            </Button>
+          </div>
         </div>
       </section>
 

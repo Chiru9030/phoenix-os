@@ -23,9 +23,9 @@ export interface AiPingResult {
   telemetry: AiTelemetry;
 }
 
-function sanitizeTelemetryError(e: unknown): string {
+export function sanitizeTelemetryError(e: unknown): string {
   const rawMsg = (e instanceof Error ? e.message : String(e)).slice(0, 160);
-  return rawMsg.replace(/(sk-[a-zA-Z0-9_-]+|AIza[0-9A-Za-z_-]+)/g, '[REDACTED]');
+  return rawMsg.replace(/(sk-[a-zA-Z0-9_-]+|AIza[0-9A-Za-z_-]+|AQ\.[0-9A-Za-z_.-]+)/g, '[REDACTED]');
 }
 
 /**

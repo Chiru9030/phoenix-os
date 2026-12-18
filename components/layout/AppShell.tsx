@@ -8,8 +8,8 @@ import { NotificationsBell, type Notif } from './NotificationsBell';
 
 export function Logo() {
   return (
-    <Link href="/dashboard" className="flex items-center gap-2.5 px-2">
-      <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#F97316]/40 bg-[#F97316]/10 text-[#F97316]">
+    <Link href="/dashboard" className="flex shrink-0 items-center gap-2 whitespace-nowrap px-1 sm:gap-2.5 sm:px-2">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#F97316]/40 bg-[#F97316]/10 text-[#F97316]">
         <Flame className="h-4 w-4" aria-hidden />
       </span>
       <span className="text-sm font-semibold tracking-tight text-[#FAFAFA]">

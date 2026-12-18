@@ -28,8 +28,8 @@ export function AuthForm({ mode, next, initialError, providers }: { mode: 'login
     setBusy(true);
     setError('');
     setNotice('');
-    const supabase = createClient();
     try {
+      const supabase = createClient();
       if (mode === 'signup') {
         const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: `${location.origin}/auth/callback?next=/onboarding` } });
         if (error) throw error;
@@ -54,11 +54,15 @@ export function AuthForm({ mode, next, initialError, providers }: { mode: 'login
 
   async function oauth(provider: Provider) {
     setError('');
-    const { error } = await createClient().auth.signInWithOAuth({
-      provider,
-      options: { redirectTo: `${location.origin}/auth/callback?next=${encodeURIComponent(dest)}` },
-    });
-    if (error) setError(error.message);
+    try {
+      const { error } = await createClient().auth.signInWithOAuth({
+        provider,
+        options: { redirectTo: `${location.origin}/auth/callback?next=${encodeURIComponent(dest)}` },
+      });
+      if (error) setError(error.message);
+    } catch (err) {
+      setError((err as Error).message || 'Could not start sign-in.');
+    }
   }
 
   return (

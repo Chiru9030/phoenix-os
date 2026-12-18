@@ -4,7 +4,7 @@ import { Logo } from '@/components/layout/AppShell';
 import { supabaseConfigured } from '@/lib/env';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'Create your character' };
+export const metadata = { title: 'Create your account' };
 const ALLOWED = ['google', 'github', 'apple'] as const;
 export default async function Page({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
   if (!supabaseConfigured()) redirect('/setup');

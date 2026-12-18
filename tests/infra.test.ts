@@ -5,6 +5,8 @@ import { ALL_TAGS } from '@/lib/game/rewards';
 import { damageForQuest } from '@/lib/game/bosses';
 import { computePillars } from '@/lib/game/pillars';
 import { MIN_VERIFIED_FOCUS_SEC, isVerifiedFocusSession } from '@/lib/game/focus';
+import { VOICE_PRESETS, resolveVoicePreset } from '@/lib/audio/voice-presets';
+import { synthesizeVoiceAudio } from '@/lib/ai/tts';
 import { getDungeonMaster, HybridDungeonMaster } from '@/lib/ai/hybrid';
 import { LlmError, type LlmTransport } from '@/lib/ai/llm';
 import { OfflineDungeonMaster } from '@/lib/ai/offline';
@@ -352,4 +354,46 @@ test('OnboardSchema supports streamlined 2-step payloads while keeping legacy co
       githubUsername: 'invalid handle!',
     }),
   );
+});
+
+test('synthesizeVoiceAudio resolves curated voice presets and synthesizes or degrades cleanly', async () => {
+  assert.equal(VOICE_PRESETS.length, 4);
+  assert.equal(resolveVoicePreset('unknown').id, 'christopher');
+  assert.equal(resolveVoicePreset('andrew').geminiVoice, 'Orus');
+
+  delete process.env.GEMINI_API_KEY;
+  const noKey = await synthesizeVoiceAudio({ text: 'Focus timer started.' });
+  assert.equal(noKey.ok, false);
+  assert.equal(noKey.source, 'browser');
+  assert.equal(noKey.audioBase64, null);
+
+  const okRes = await synthesizeVoiceAudio({
+    text: 'Complete your main quest first.',
+    voiceId: 'aria',
+    apiKey: 'AQ.Ab8DummyTestKey123456',
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      assert.equal(body.generationConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName, 'Kore');
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/wav', data: 'UklGRg==' } }] } }],
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.source, 'gemini-tts');
+  assert.equal(okRes.voice, 'aria');
+  assert.equal(okRes.mimeType, 'audio/wav');
+  assert.equal(okRes.audioBase64, 'UklGRg==');
+
+  const errRes = await synthesizeVoiceAudio({
+    text: 'Test secret sanitization',
+    apiKey: 'AQ.Ab8DummySecretTokenXYZ',
+    fetchImpl: async () => new Response('invalid key AQ.Ab8DummySecretTokenXYZ rejected', { status: 403 }),
+  });
+  assert.equal(errRes.ok, false);
+  assert.equal(errRes.source, 'browser');
+  assert.ok(errRes.error?.includes('[REDACTED]'), errRes.error ?? '');
 });
