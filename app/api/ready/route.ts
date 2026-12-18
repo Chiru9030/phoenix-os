@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminConfigured, supabaseAnonKey, supabaseConfigured, supabaseUrl } from '@/lib/env';
 import { dungeonMaster } from '@/lib/server/dm';
+import { resolveRedisConfig } from '@/lib/server/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,12 +36,11 @@ export async function GET() {
   const serviceRole = adminConfigured();
   const supabaseEndpoint = supabaseUrl();
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || supabaseAnonKey();
-  const upstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim() || '';
-  const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim() || '';
+  const redis = resolveRedisConfig();
 
-  const [dbReachable, upstashStatus] = await Promise.all([
+  const [dbReachable, redisStatus] = await Promise.all([
     supabase && serviceRole ? probeSupabaseRest(supabaseEndpoint, serviceKey) : Promise.resolve(false),
-    upstashUrl && upstashToken ? probeUpstash(upstashUrl, upstashToken) : Promise.resolve('memory' as const),
+    redis.url && redis.token ? probeUpstash(redis.url, redis.token) : Promise.resolve('memory' as const),
   ]);
 
   const dm = dungeonMaster();
@@ -51,7 +51,7 @@ export async function GET() {
       supabase,
       serviceRole,
       database: dbReachable ? 'ok' : 'unreachable',
-      rateLimiter: upstashUrl && upstashToken ? `upstash:${upstashStatus}` : 'memory',
+      rateLimiter: redis.url && redis.token ? (redisStatus === 'ok' ? 'redis' : 'redis:degraded') : 'memory',
       dungeonMaster: dm.name,
       aiTelemetry: dm.telemetry,
     },

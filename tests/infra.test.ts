@@ -13,7 +13,7 @@ import { OfflineDungeonMaster } from '@/lib/ai/offline';
 import { cronAuthorized } from '@/lib/server/cron';
 import { logEvent } from '@/lib/server/logger';
 import { OnboardSchema, defaultClassForCampaign } from '@/lib/server/player';
-import { checkRateLimit, resetMemoryRateLimitStore } from '@/lib/server/rate-limit';
+import { checkRateLimit, resetMemoryRateLimitStore, resolveRedisConfig } from '@/lib/server/rate-limit';
 
 const savedEnv = { ...process.env };
 
@@ -184,6 +184,26 @@ test('computePillars rolls up 10 character stats into Build, Mind, Body, and Dis
     ],
   );
   assert.equal(maxScore, 10);
+
+  // Rounds fractional stat sums cleanly to whole integers
+  const rounded = computePillars({
+    ...EMPTY_STATS,
+    coding_skill: 3,
+    intelligence: 3,
+    wisdom: 1.26,
+  });
+  assert.deepEqual(
+    rounded.pillars.map((p) => [p.label, p.score]),
+    [
+      ['Build', 1],
+      ['Mind', 2],
+      ['Body', 0],
+      ['Discipline', 0],
+    ],
+  );
+  for (const p of rounded.pillars) {
+    assert.equal(Number.isInteger(p.score), true);
+  }
 });
 
 test('OfflineDungeonMaster outputs crisp System Tactician copy with zero medieval lore', async () => {
@@ -396,4 +416,30 @@ test('synthesizeVoiceAudio resolves curated voice presets and synthesizes or deg
   assert.equal(errRes.ok, false);
   assert.equal(errRes.source, 'browser');
   assert.ok(errRes.error?.includes('[REDACTED]'), errRes.error ?? '');
+});
+
+test('resolveRedisConfig & checkRateLimit use KV_REST_API_* fallback when UPSTASH_* are unset', async () => {
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.UPSTASH_REDIS_REST_TOKEN;
+  process.env.KV_REST_API_URL = 'https://kv-redis.example.upstash.io';
+  process.env.KV_REST_API_TOKEN = 'kv-token';
+
+  const cfg = resolveRedisConfig(process.env);
+  assert.equal(cfg.source, 'vercel_kv');
+  assert.equal(cfg.url, 'https://kv-redis.example.upstash.io');
+
+  let calledUrl = '';
+  const rl = await checkRateLimit('voice:user-1', {
+    limit: 10,
+    windowSec: 3600,
+    fetchImpl: async (url) => {
+      calledUrl = String(url);
+      return new Response(JSON.stringify([{ result: 1 }, { result: 1 }]), { status: 200 });
+    },
+    now: 1_700_000_000_000,
+  });
+  assert.equal(rl.backend, 'upstash');
+  assert.equal(rl.allowed, true);
+  assert.equal(rl.remaining, 9);
+  assert.equal(calledUrl, 'https://kv-redis.example.upstash.io/pipeline');
 });

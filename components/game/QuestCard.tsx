@@ -79,7 +79,7 @@ export function QuestCard({
   return (
     <article
       className={cn(
-        'group flex items-center gap-3 rounded-lg border border-[#222228] bg-[#111114] px-3.5 py-2.5 transition-colors',
+        'group flex flex-col gap-2 rounded-lg border border-[#222228] bg-[#111114] px-3.5 py-2.5 transition-colors sm:flex-row sm:items-center sm:gap-3',
         !done && 'hover:border-[#2E2E36]',
         !done && isMain && 'border-l-2 border-l-[#F97316]',
         !done && isBoss && 'border-l-2 border-l-[#EF4444]',
@@ -88,35 +88,37 @@ export function QuestCard({
       )}
       aria-label={`${pill}: ${quest.title}`}
     >
-      <button
-        type="button"
-        onClick={onComplete}
-        disabled={done || busy}
-        aria-label={done ? `Completed: ${quest.title}` : `Complete quest: ${quest.title}`}
-        className={cn(
-          'flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border transition-colors',
-          done
-            ? 'border-[#22C55E]/60 bg-[#22C55E]/15 text-[#22C55E]'
-            : 'border-[#2E2E36] bg-[#18181C] text-transparent hover:border-[#F97316]',
-        )}
-      >
-        {busy ? (
-          <Loader2 className="h-3 w-3 animate-spin text-[#F97316]" aria-hidden />
-        ) : (
-          <Check
-            className={cn('h-3.5 w-3.5', done ? 'opacity-100' : 'opacity-0 group-hover:opacity-30 group-hover:text-[#F97316]')}
-            aria-hidden
-          />
-        )}
-      </button>
+      <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+        <button
+          type="button"
+          onClick={onComplete}
+          disabled={done || busy}
+          aria-label={done ? `Completed: ${quest.title}` : `Complete quest: ${quest.title}`}
+          className={cn(
+            'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border transition-colors sm:mt-0',
+            done
+              ? 'border-[#22C55E]/60 bg-[#22C55E]/15 text-[#22C55E]'
+              : 'border-[#2E2E36] bg-[#18181C] text-transparent hover:border-[#F97316]',
+          )}
+        >
+          {busy ? (
+            <Loader2 className="h-3 w-3 animate-spin text-[#F97316]" aria-hidden />
+          ) : (
+            <Check
+              className={cn('h-3.5 w-3.5', done ? 'opacity-100' : 'opacity-0 group-hover:opacity-30 group-hover:text-[#F97316]')}
+              aria-hidden
+            />
+          )}
+        </button>
 
-      <div className="min-w-0 flex-1">
-        <p className={cn('truncate text-sm font-medium text-[#FAFAFA]', done && 'line-through text-[#71717A]')}>
-          {quest.title}
-        </p>
+        <div className="min-w-0 flex-1">
+          <p className={cn('text-sm font-medium leading-snug text-[#FAFAFA] sm:truncate', done && 'line-through text-[#71717A]')}>
+            {quest.title}
+          </p>
+        </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pl-8 sm:justify-start sm:pl-0">
         {done && verifiedMinutes ? (
           <span className="num rounded border border-[#22C55E]/40 bg-[#22C55E]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#22C55E]">
             Verified Focus · {verifiedMinutes}m

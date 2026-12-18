@@ -9,6 +9,6 @@ export const POST = api(async ({ req, db, user, dm }) => {
   if (input.firstGoal?.trim()) {
     await createGoal(db, p, { title: input.firstGoal.trim(), questType: 'main', tags: [] });
   }
-  await ensureDailyState(db, p, dm);
+  await ensureDailyState(db, p, dm, new Date(), { skipLiveAi: true });
   return { ok: true, name: p.character.name };
 }, { player: false });

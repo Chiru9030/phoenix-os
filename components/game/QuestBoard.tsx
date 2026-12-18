@@ -303,9 +303,9 @@ export function QuestBoard({
         <div
           role="region"
           aria-label="Active focus session"
-          className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F97316]/60 bg-[#111114]/95 px-3.5 py-2.5 backdrop-blur-md"
+          className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#F97316]/60 bg-[#111114]/95 px-3.5 py-2.5 backdrop-blur-md"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex min-w-[200px] basis-full items-center gap-2.5 sm:basis-auto sm:flex-1">
             <span
               className={cn(
                 'h-2 w-2 shrink-0 rounded-full bg-[#F97316]',
@@ -313,8 +313,8 @@ export function QuestBoard({
               )}
               aria-hidden
             />
-            <span className="truncate text-sm font-medium text-[#FAFAFA]">{focus.questTitle}</span>
-            <span className="num ml-auto shrink-0 text-sm font-semibold text-[#F97316] sm:ml-2">
+            <span className="line-clamp-1 flex-1 text-sm font-medium text-[#FAFAFA]">{focus.questTitle}</span>
+            <span className="num ml-2 shrink-0 text-sm font-semibold text-[#F97316]">
               {formatClock(displaySec)}
             </span>
           </div>

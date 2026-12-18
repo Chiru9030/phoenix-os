@@ -9,6 +9,54 @@ let currentUtterance: SpeechSynthesisUtterance | null = null;
 let currentAudio: HTMLAudioElement | null = null;
 let currentAudioUrl: string | null = null;
 
+const MAX_AUDIO_CACHE = 20;
+const audioBlobCache = new Map<string, { blob: Blob; mimeType: string }>();
+
+function cacheAudioBlob(cacheKey: string, blob: Blob, mimeType: string) {
+  if (audioBlobCache.size >= MAX_AUDIO_CACHE) {
+    const oldest = audioBlobCache.keys().next().value;
+    if (oldest !== undefined) audioBlobCache.delete(oldest);
+  }
+  audioBlobCache.set(cacheKey, { blob, mimeType });
+}
+
+async function playBlobAudio(
+  blob: Blob,
+  cleaned: string,
+  opts?: {
+    onStart?: () => void;
+    onEnd?: (source: 'neural' | 'browser') => void;
+    onError?: (err: unknown) => void;
+  },
+): Promise<'neural' | 'browser'> {
+  const url = URL.createObjectURL(blob);
+  const audio = new Audio(url);
+  currentAudio = audio;
+  currentAudioUrl = url;
+
+  const finish = () => {
+    if (currentAudio === audio) {
+      stopSpeaking();
+    }
+    opts?.onEnd?.('neural');
+  };
+
+  audio.onended = finish;
+  audio.onerror = () => {
+    stopSpeaking();
+    speakText(cleaned, {
+      enabled: true,
+      onStart: opts?.onStart,
+      onEnd: () => opts?.onEnd?.('browser'),
+      onError: opts?.onError,
+    });
+  };
+
+  opts?.onStart?.();
+  await audio.play();
+  return 'neural';
+}
+
 export function isSpeechSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
@@ -119,40 +167,29 @@ export async function playBriefingVoice(
     return 'browser';
   }
 
+  const voiceKey = opts?.voiceId ?? 'default';
+  const snippet = cleaned.slice(0, 500);
+  const cacheKey = `${voiceKey}::${snippet}`;
+  const cached = typeof Audio !== 'undefined' ? audioBlobCache.get(cacheKey) : undefined;
+  if (cached) {
+    try {
+      return await playBlobAudio(cached.blob, cleaned, opts);
+    } catch {
+      audioBlobCache.delete(cacheKey);
+    }
+  }
+
   try {
     const res = await api<VoiceApiResponse>('/api/voice', {
       method: 'POST',
-      body: { text: cleaned.slice(0, 500), ...(opts?.voiceId ? { voice: opts.voiceId } : {}) },
+      body: { text: snippet, ...(opts?.voiceId ? { voice: opts.voiceId } : {}) },
     });
 
     if (res.ok && res.audioBase64 && typeof Audio !== 'undefined') {
-      const blob = base64ToBlob(res.audioBase64, res.mimeType || 'audio/wav');
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      currentAudio = audio;
-      currentAudioUrl = url;
-
-      const finish = () => {
-        if (currentAudio === audio) {
-          stopSpeaking();
-        }
-        opts?.onEnd?.('neural');
-      };
-
-      audio.onended = finish;
-      audio.onerror = () => {
-        stopSpeaking();
-        speakText(cleaned, {
-          enabled: true,
-          onStart: opts?.onStart,
-          onEnd: () => opts?.onEnd?.('browser'),
-          onError: opts?.onError,
-        });
-      };
-
-      opts?.onStart?.();
-      await audio.play();
-      return 'neural';
+      const mimeType = res.mimeType || 'audio/wav';
+      const blob = base64ToBlob(res.audioBase64, mimeType);
+      cacheAudioBlob(cacheKey, blob, mimeType);
+      return await playBlobAudio(blob, cleaned, opts);
     }
   } catch (err) {
     opts?.onError?.(err);

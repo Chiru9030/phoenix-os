@@ -3,7 +3,7 @@ import { computeBaseRewards } from '@/lib/game/rewards';
 import { EVENT_TITLES, describeEvent, rollDailyEvent } from '@/lib/game/events';
 import { BOSS_DURATION_DAYS, bossRewards, maxHpFor, nextBossDifficulty } from '@/lib/game/bosses';
 import { streakStatus } from '@/lib/game/streaks';
-import type { HybridDungeonMaster } from '@/lib/ai/hybrid';
+import { HybridDungeonMaster } from '@/lib/ai/hybrid';
 import type { QuestContext, QuestDraft, RandomEventType } from '@/lib/types';
 import { HEAD, countOf, maybe, must, type Db } from './util';
 import type { BossRow, BriefingRow, EventRow, GoalRow, HabitRow, QuestRow } from './rows';
@@ -126,7 +126,14 @@ export async function loadDay(db: Db, p: Player, today: string): Promise<DayStat
 
 /** Lazy daily rollover: safe to call on every page load. Exactly one request generates a given player-day. */
 /** `opts.push` is set only by the scheduled job: a player already in the app doesn't need a push about the board they are looking at. */
-export async function ensureDailyState(db: Db, p: Player, dm: HybridDungeonMaster, now = new Date(), opts: { push?: boolean } = {}): Promise<DayState> {
+export async function ensureDailyState(
+  db: Db,
+  p: Player,
+  dm: HybridDungeonMaster,
+  now = new Date(),
+  opts: { push?: boolean; skipLiveAi?: boolean } = {},
+): Promise<DayState> {
+  const effectiveDm = opts.skipLiveAi ? new HybridDungeonMaster(null) : dm;
   const cid = p.character.id, today = todayInTz(p.profile.timezone, now);
   await db.from('quests').update({ status: 'expired' }).eq('character_id', cid).lt('quest_date', today).eq('status', 'pending');
   await db.from('boss_battles').update({ status: 'fled', completed_at: now.toISOString() }).eq('character_id', cid).eq('status', 'active').lt('expires_at', now.toISOString());
@@ -146,10 +153,10 @@ export async function ensureDailyState(db: Db, p: Player, dm: HybridDungeonMaste
     }
   }
   if (locked) {
-    try { await generateDay(db, p, dm, today, now, !!opts.push); }
+    try { await generateDay(db, p, effectiveDm, today, now, !!opts.push); }
     catch (e) { await db.from('daily_briefings').delete().eq('character_id', cid).eq('briefing_date', today).eq('generated_by', 'pending'); throw e; }
   }
-  await ensureBoss(db, p, dm, now);
+  await ensureBoss(db, p, effectiveDm, now);
   return loadDay(db, p, today);
 }
 

@@ -59,8 +59,24 @@ export function checkMemoryRateLimit(key: string, limit: number, windowMs: numbe
   };
 }
 
+export function resolveRedisConfig(env: Record<string, string | undefined> = process.env): {
+  url: string;
+  token: string;
+  source: 'upstash' | 'vercel_kv' | 'none';
+} {
+  const upstashUrl = env.UPSTASH_REDIS_REST_URL?.trim();
+  const upstashToken = env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (upstashUrl && upstashToken) return { url: upstashUrl, token: upstashToken, source: 'upstash' };
+
+  const kvUrl = env.KV_REST_API_URL?.trim();
+  const kvToken = env.KV_REST_API_TOKEN?.trim();
+  if (kvUrl && kvToken) return { url: kvUrl, token: kvToken, source: 'vercel_kv' };
+
+  return { url: '', token: '', source: 'none' };
+}
+
 /**
- * Checks per-identity API rate limits using Upstash Redis REST pipeline when configured,
+ * Checks per-identity API rate limits using Upstash / Vercel KV Redis REST pipeline when configured,
  * falling back cleanly to a bounded in-memory fixed-window limiter.
  */
 export async function checkRateLimit(
@@ -74,8 +90,7 @@ export async function checkRateLimit(
   const key = `phoenix:rl:${identity}:${windowBucket}`;
   const resetAt = (windowBucket + 1) * windowSec * 1000;
 
-  const restUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
-  const restToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const { url: restUrl, token: restToken } = resolveRedisConfig();
   const fetchFn = opts.fetchImpl ?? fetch;
 
   if (restUrl && restToken) {

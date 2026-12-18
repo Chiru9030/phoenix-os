@@ -58,27 +58,25 @@ export default async function Dashboard() {
 
   return (
     <div className="space-y-5">
-      {/* ── Top Strip (Compact, < 80px) ───────────────────────────── */}
+      {/* ── Top Strip (Compact, readable briefing + action bar) ────── */}
       <section
         aria-label="Daily overview"
-        className="flex flex-col justify-between gap-3 border-b border-[#222228] pb-4 sm:flex-row sm:items-center"
+        className="flex flex-col justify-between gap-3 border-b border-[#222228] pb-4 lg:flex-row lg:items-start"
       >
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#71717A]">
             <span className="font-semibold text-[#FAFAFA]">{dayName(day.today)}</span>
             <span className="num">{day.today}</span>
             <span>·</span>
             <span className="text-[#F97316]">{p.campaign?.name ?? 'General Track'}</span>
           </div>
-          <div className="mt-1 flex items-center gap-2">
-            <p className="line-clamp-1 text-xs text-[#A1A1AA]">
-              {briefingText}
-            </p>
-            <BriefingVoiceButton text={briefingText} voiceId={voicePreset} />
-          </div>
+          <p className="max-w-2xl text-xs leading-relaxed text-[#A1A1AA]">
+            {briefingText}
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-center">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:self-center">
+          <BriefingVoiceButton text={briefingText} voiceId={voicePreset} />
           <GithubSyncButton
             githubUsername={githubUsername}
             hasCodeOrBuildQuest={hasCodeOrBuildQuest}

@@ -1,4 +1,3 @@
-import { round2 } from '@/lib/utils';
 import type { CharacterStats, StatName } from '@/lib/types';
 
 export interface StatPillar {
@@ -26,8 +25,8 @@ const PILLAR_DEFS: Array<{
 export function computePillars(stats: CharacterStats): { pillars: StatPillar[]; maxScore: number } {
   const pillars: StatPillar[] = PILLAR_DEFS.map((def) => {
     const total = def.stats.reduce((acc, s) => acc + (stats[s] ?? 0), 0);
-    const score = round2(total / def.stats.length);
-    return { ...def, score, total: round2(total) };
+    const score = Math.round(total / def.stats.length);
+    return { ...def, score, total: Math.round(total) };
   });
   const highest = Math.max(5, ...pillars.map((p) => p.score));
   const maxScore = Math.max(10, Math.ceil((highest * 1.25) / 5) * 5);

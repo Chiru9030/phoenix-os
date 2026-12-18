@@ -8,15 +8,18 @@ const VoiceRequest = z.object({
   voice: z.enum(VOICE_PRESET_IDS).optional(),
 });
 
-export const POST = api(async ({ req, p }) => {
-  const input = await body(req, VoiceRequest);
-  const prefVoice =
-    typeof p.profile.notification_prefs?.voice_preset === 'string'
-      ? p.profile.notification_prefs.voice_preset
-      : undefined;
+export const POST = api(
+  async ({ req, p }) => {
+    const input = await body(req, VoiceRequest);
+    const prefVoice =
+      typeof p.profile.notification_prefs?.voice_preset === 'string'
+        ? p.profile.notification_prefs.voice_preset
+        : undefined;
 
-  return synthesizeVoiceAudio({
-    text: input.text,
-    voiceId: input.voice ?? prefVoice,
-  });
-});
+    return synthesizeVoiceAudio({
+      text: input.text,
+      voiceId: input.voice ?? prefVoice,
+    });
+  },
+  { rateLimit: { scope: 'voice', limit: 10, windowSec: 3600 } },
+);

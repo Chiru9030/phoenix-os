@@ -23,8 +23,13 @@ function originHost(origin: string): string | null {
   }
 }
 
+export interface ApiOptions {
+  player?: boolean;
+  rateLimit?: { scope?: string; limit?: number; windowSec?: number };
+}
+
 /** Wraps a route handler: config check → CSRF origin check → auth → rate limit → player load → error mapping. */
-export function api(fn: (c: ApiCtx) => Promise<unknown>, opts: { player?: boolean } = {}) {
+export function api(fn: (c: ApiCtx) => Promise<unknown>, opts: ApiOptions = {}) {
   const needsPlayer = opts.player !== false;
   return async (req: Request): Promise<Response> => {
     const startMs = Date.now();
@@ -44,7 +49,11 @@ export function api(fn: (c: ApiCtx) => Promise<unknown>, opts: { player?: boolea
       if (!user) throw new HttpError(401, 'Please sign in.');
       userId = user.id;
 
-      const rl = await checkRateLimit(`user:${user.id}`);
+      const rlKey = opts.rateLimit?.scope ? `${opts.rateLimit.scope}:user:${user.id}` : `user:${user.id}`;
+      const rl = await checkRateLimit(rlKey, {
+        limit: opts.rateLimit?.limit,
+        windowSec: opts.rateLimit?.windowSec,
+      });
       if (!rl.allowed) {
         logEvent('warn', 'api_rate_limited', { path, method: req.method, userId: user.id, backend: rl.backend });
         return NextResponse.json(

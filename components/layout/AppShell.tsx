@@ -70,7 +70,8 @@ export function AppShell({ view, notifications, children }: { view: PlayerView; 
               </span>
 
               <span className="num ml-auto shrink-0 rounded-md border border-[#222228] bg-[#18181C] px-2 py-0.5 text-[11px] font-medium text-[#A1A1AA] sm:ml-0">
-                Rank {rankTier} · {view.characterClass}
+                Rank {rankTier}
+                <span className="hidden sm:inline"> · {view.characterClass}</span>
               </span>
             </div>
 
