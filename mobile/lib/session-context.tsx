@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { api, ApiError } from './api';
 import { supabase } from './supabase';
@@ -25,12 +25,16 @@ export function AppSessionProvider({ children }: { children: React.ReactNode }) 
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
   const [bootstrapLoading, setBootstrapLoading] = useState(false);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const fetchBootstrapForSession = useCallback(async (activeSession: Session | null) => {
+    const reqId = ++requestIdRef.current;
+
     if (!activeSession) {
       setBootstrap(null);
       setNeedsOnboarding(false);
       setBootstrapError(null);
+      setBootstrapLoading(false);
       return null;
     }
 
@@ -38,10 +42,12 @@ export function AppSessionProvider({ children }: { children: React.ReactNode }) 
     setBootstrapError(null);
     try {
       const data = await api.getBootstrap();
+      if (reqId !== requestIdRef.current) return null;
       setBootstrap(data);
       setNeedsOnboarding(false);
       return data;
     } catch (err) {
+      if (reqId !== requestIdRef.current) return null;
       if (err instanceof ApiError && err.status === 409) {
         setBootstrap(null);
         setNeedsOnboarding(true);
@@ -55,7 +61,9 @@ export function AppSessionProvider({ children }: { children: React.ReactNode }) 
       setBootstrapError(err instanceof Error ? err.message : 'Unable to sync with Phoenix OS.');
       return null;
     } finally {
-      setBootstrapLoading(false);
+      if (reqId === requestIdRef.current) {
+        setBootstrapLoading(false);
+      }
     }
   }, []);
 
@@ -102,6 +110,7 @@ export function AppSessionProvider({ children }: { children: React.ReactNode }) 
   }, [fetchBootstrapForSession, session]);
 
   const signOut = useCallback(async () => {
+    requestIdRef.current += 1;
     await supabase.auth.signOut();
     setSession(null);
     setBootstrap(null);

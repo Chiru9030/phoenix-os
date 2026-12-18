@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -195,12 +197,15 @@ export default function PlanScreen() {
         />
       ) : null}
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={HUD.ember} />
-        }>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={HUD.ember} />
+          }>
         <Text style={styles.pageTitle}>Plan</Text>
 
         {error ? (
@@ -383,6 +388,7 @@ export default function PlanScreen() {
           )}
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -391,6 +397,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: HUD.bg,
+  },
+  flex: {
+    flex: 1,
   },
   scrollContent: {
     padding: 16,

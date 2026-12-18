@@ -37,22 +37,41 @@ async function getAccessToken(): Promise<string> {
   return token;
 }
 
+const DEFAULT_TIMEOUT_MS = 15_000;
+const AI_TIMEOUT_MS = 30_000;
+
 async function request<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
     body?: unknown;
+    timeoutMs?: number;
   } = {},
 ): Promise<T> {
   const token = await getAccessToken();
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    method: options.method ?? 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, {
+      method: options.method ?? 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ApiError(408, `Request timed out after ${Math.round(timeoutMs / 1000)}s. Check your connection and try again.`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   const text = await res.text();
   let json: Record<string, unknown> | null = null;
@@ -118,6 +137,7 @@ export const api = {
     }>('/api/quests/ai-generate', {
       method: 'POST',
       body: { prompt },
+      timeoutMs: AI_TIMEOUT_MS,
     });
   },
 
@@ -144,6 +164,7 @@ export const api = {
     }>('/api/voice', {
       method: 'POST',
       body: { text, voice },
+      timeoutMs: AI_TIMEOUT_MS,
     });
   },
 

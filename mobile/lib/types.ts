@@ -190,10 +190,7 @@ export interface SettingsResponse {
   hapticsEnabled: boolean;
   voicePreset: VoicePresetId;
   githubUsername: string;
-  dm: {
-    provider: string;
-    configured: boolean;
-  };
+  dm: string;
   aiTelemetry: AiTelemetry;
 }
 

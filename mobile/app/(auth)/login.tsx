@@ -11,8 +11,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Flame, ArrowRight } from 'lucide-react-native';
-import { hasSupabaseConfig, supabase } from '../../lib/supabase';
+import { Flame, ArrowRight, GitBranch, Globe } from 'lucide-react-native';
+import { hasSupabaseConfig, signInWithOAuthProvider, supabase } from '../../lib/supabase';
 import { HUD, MONO_FONT } from '../../lib/theme';
 
 export default function LoginScreen() {
@@ -20,8 +20,22 @@ export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [oauthProvider, setOauthProvider] = useState<'google' | 'github' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  async function handleOAuth(provider: 'google' | 'github') {
+    setError(null);
+    setNotice(null);
+    setOauthProvider(provider);
+    try {
+      await signInWithOAuthProvider(provider);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `${provider} sign-in failed.`);
+    } finally {
+      setOauthProvider(null);
+    }
+  }
 
   async function handleSubmit() {
     setError(null);
@@ -71,7 +85,7 @@ export default function LoginScreen() {
     <SafeAreaView style={styles.safeArea}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled">
@@ -90,6 +104,50 @@ export default function LoginScreen() {
           </Text>
 
           <View style={styles.card}>
+            <View style={styles.oauthStack}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.oauthBtn,
+                  (loading || oauthProvider !== null) && styles.btnDisabled,
+                  pressed && oauthProvider === null && !loading && styles.btnPressed,
+                ]}
+                disabled={loading || oauthProvider !== null}
+                onPress={() => void handleOAuth('google')}>
+                {oauthProvider === 'google' ? (
+                  <ActivityIndicator color={HUD.textPrimary} size="small" />
+                ) : (
+                  <>
+                    <Globe size={16} color={HUD.textPrimary} />
+                    <Text style={styles.oauthBtnText}>Continue with Google</Text>
+                  </>
+                )}
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.oauthBtn,
+                  (loading || oauthProvider !== null) && styles.btnDisabled,
+                  pressed && oauthProvider === null && !loading && styles.btnPressed,
+                ]}
+                disabled={loading || oauthProvider !== null}
+                onPress={() => void handleOAuth('github')}>
+                {oauthProvider === 'github' ? (
+                  <ActivityIndicator color={HUD.textPrimary} size="small" />
+                ) : (
+                  <>
+                    <GitBranch size={16} color={HUD.textPrimary} />
+                    <Text style={styles.oauthBtnText}>Continue with GitHub</Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
+
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>OR EMAIL</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
             <View style={styles.modeSwitch}>
               <Pressable
                 style={[styles.modeBtn, mode === 'signin' && styles.modeBtnActive]}
@@ -160,10 +218,10 @@ export default function LoginScreen() {
             <Pressable
               style={({ pressed }) => [
                 styles.submitBtn,
-                loading && styles.btnDisabled,
-                pressed && !loading && styles.btnPressed,
+                (loading || oauthProvider !== null) && styles.btnDisabled,
+                pressed && !loading && oauthProvider === null && styles.btnPressed,
               ]}
-              disabled={loading}
+              disabled={loading || oauthProvider !== null}
               onPress={handleSubmit}>
               {loading ? (
                 <ActivityIndicator color="#09090B" size="small" />
@@ -239,6 +297,43 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 18,
     gap: 14,
+  },
+  oauthStack: {
+    gap: 10,
+  },
+  oauthBtn: {
+    backgroundColor: HUD.elevated,
+    borderWidth: 1,
+    borderColor: HUD.borderHover,
+    borderRadius: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+  },
+  oauthBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: HUD.textPrimary,
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: HUD.border,
+  },
+  dividerText: {
+    fontFamily: MONO_FONT,
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    color: HUD.textMuted,
   },
   modeSwitch: {
     flexDirection: 'row',

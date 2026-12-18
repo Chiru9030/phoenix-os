@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -46,6 +48,7 @@ export default function SettingsScreen() {
   const [reminderNote, setReminderNote] = useState<string | null>(null);
 
   const [telemetry, setTelemetry] = useState<AiTelemetry | null>(null);
+  const [telemetryLoading, setTelemetryLoading] = useState(true);
   const [pingResult, setPingResult] = useState<AiPingResult | null>(null);
   const [testingAi, setTestingAi] = useState(false);
 
@@ -63,7 +66,8 @@ export default function SettingsScreen() {
         setVoicePreset(res.voicePreset ?? bootstrap?.voicePreset ?? 'christopher');
         if (res.aiTelemetry) setTelemetry(res.aiTelemetry);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setTelemetryLoading(false));
   }, [bootstrap?.githubUsername, bootstrap?.voicePreset]);
 
   async function handleSaveIntegration(nextVoice?: VoicePresetId) {
@@ -125,7 +129,8 @@ export default function SettingsScreen() {
     }
   }
 
-  const activeMode = telemetry?.activeMode ?? 'live';
+  const activeMode: 'live' | 'fallback' | 'offline' | 'checking' | 'unknown' =
+    telemetry?.activeMode ?? (telemetryLoading ? 'checking' : 'unknown');
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -139,7 +144,10 @@ export default function SettingsScreen() {
         />
       ) : null}
 
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <Text style={styles.pageTitle}>Settings</Text>
 
         {/* GitHub Proof-of-Work */}
@@ -267,7 +275,11 @@ export default function SettingsScreen() {
                   ? 'LIVE LLM'
                   : activeMode === 'fallback'
                     ? 'DEGRADED'
-                    : 'OFFLINE'}
+                    : activeMode === 'checking'
+                      ? 'CHECKING...'
+                      : activeMode === 'unknown'
+                        ? 'UNKNOWN'
+                        : 'OFFLINE'}
               </Text>
             </View>
           </View>
@@ -305,6 +317,7 @@ export default function SettingsScreen() {
           <Text style={styles.signOutText}>Sign Out</Text>
         </Pressable>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -313,6 +326,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: HUD.bg,
+  },
+  flex: {
+    flex: 1,
   },
   scrollContent: {
     padding: 16,
