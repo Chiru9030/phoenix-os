@@ -3,10 +3,27 @@ import { api, body } from '@/lib/server/api';
 import { STAT_NAMES } from '@/lib/types';
 import { safeTimezone } from '@/lib/game/dates';
 import { cleanText } from '@/lib/ai/sanitize';
-import { VOICE_PRESET_IDS } from '@/lib/audio/voice-presets';
+import { resolveVoicePreset, VOICE_PRESET_IDS } from '@/lib/audio/voice-presets';
 import { HttpError } from '@/lib/server/util';
 
 const GITHUB_USERNAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
+
+export const GET = api(async ({ p, dm }) => {
+  const rawPrefs = p.profile.notification_prefs ?? {};
+  return {
+    characterName: p.character.name,
+    username: p.profile.username ?? '',
+    timezone: p.profile.timezone,
+    difficulty: p.character.difficulty,
+    focusStats: p.character.focus_stats,
+    soundEnabled: Boolean(p.profile.sound_enabled && rawPrefs.sound_opt_in === true),
+    hapticsEnabled: Boolean(rawPrefs.haptics_enabled === true),
+    voicePreset: resolveVoicePreset(typeof rawPrefs.voice_preset === 'string' ? rawPrefs.voice_preset : undefined).id,
+    githubUsername: typeof rawPrefs.github_username === 'string' ? rawPrefs.github_username : '',
+    dm: dm.name,
+    aiTelemetry: dm.telemetry,
+  };
+});
 
 const Settings = z.object({
   characterName: z.string().trim().min(2).max(24).optional(),

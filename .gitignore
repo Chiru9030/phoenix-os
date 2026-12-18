@@ -4,6 +4,10 @@ out
 .env
 .env.local
 .env*.local
+mobile/.env
+mobile/.env*.local
+mobile/.expo
+mobile/node_modules
 *.tsbuildinfo
 next-env.d.ts
 .vercel

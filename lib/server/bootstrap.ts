@@ -33,6 +33,7 @@ export function formatDayBootstrap(p: Player, day: DayState) {
     },
     streak: player.streak,
     pillars,
+    rawStats: p.stats,
     todayStats: {
       completed: completedQuests.length,
       total: day.quests.length,
